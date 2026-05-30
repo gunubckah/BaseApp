@@ -174,6 +174,7 @@
 │   ├── JPEG
 │   └── PNG
 └── 保存位置
+/storage/emulated/0/Android/data/com.example.mycamera/files/Pictures/
 ├── 内部存储/DCIM/MyCamera
 └── 自定义目录
 

@@ -30,6 +30,8 @@ import com.example.mycamera.R
 import com.example.mycamera.callback.TackPhotoCallback
 import com.example.mycamera.data.CameraRepository
 import com.example.mycamera.databinding.FragmentCameraBinding
+import com.example.mycamera.manager.PhotoFileManager
+import com.example.mycamera.manager.PhotoFileManager.PICTURES_PATH
 import com.example.mycamera.presentation.CameraFragmentDirections
 import com.example.mycamera.utils.LogUtil
 import kotlinx.coroutines.CoroutineScope
@@ -100,6 +102,13 @@ class CameraFragment : Fragment() {
         }
 
         setupClickListeners()
+        loadLastImage()
+        addObservers()
+        initViews()
+    }
+
+    private fun initViews() {
+        binding.ivLastPhoto.isClickable = false
     }
 
     private fun allPermissionsGranted(): Boolean {
@@ -148,6 +157,47 @@ class CameraFragment : Fragment() {
                 ).show()
             }
         }
+    }
+
+    private fun addObservers(){
+        // 设置点击事件
+        binding.ivLastPhoto.setOnClickListener {
+            LogUtil.d(TAG, "ivLastPhoto has clicked")
+            // 导航到预览页面
+            getLastPhoto()?.let { photoFile ->
+                val action = CameraFragmentDirections
+                    .actionCameraFragmentToPreviewFragment(
+                        photoPath = photoFile.absolutePath
+                    )
+                findNavController().navigate(action)
+            }
+        }
+    }
+
+    /**
+     * 获取上一张图片
+     */
+    private fun getLastPhoto(): File?{
+        val lastFileDir = File(PICTURES_PATH)
+        if (!lastFileDir.exists() || !lastFileDir.isDirectory) {
+            LogUtil.d(TAG, "目录不存在或不是文件夹")
+            return null
+        }
+        // 获取所有图片文件并按修改时间排序
+        val latestImage = lastFileDir.listFiles { file ->
+            file.isFile && (file.extension.lowercase() in listOf("jpg", "jpeg", "png", "gif", "webp"))
+        }?.maxByOrNull { it.lastModified() }
+        return latestImage
+    }
+
+    /**
+     * 加载上一张图片
+     */
+    private fun loadLastImage(){
+        getLastPhoto()?.let { photoFile ->
+            updateLastPhotoPreview(photoFile)
+            LogUtil.d(TAG, "最新图片路径: ${photoFile.absolutePath}")
+        } ?:LogUtil.d(TAG, "未找到图片文件")
     }
 
     private fun capturePhoto() {
@@ -227,6 +277,9 @@ class CameraFragment : Fragment() {
         }
     }
 
+    /**
+     * 更新图片显示
+     */
     private fun updateLastPhotoPreview(photoFile: File) {
         CoroutineScope(Dispatchers.IO).launch {
             try {
@@ -245,17 +298,7 @@ class CameraFragment : Fragment() {
                         fadeIn.start()
 
                         binding.ivLastPhoto.setImageBitmap(it)
-
-                        // 设置点击事件
-                        binding.ivLastPhoto.setOnClickListener {
-                            LogUtil.d(TAG, "ivLastPhoto has clicked")
-                            // 导航到预览页面
-                            val action = CameraFragmentDirections
-                                .actionCameraFragmentToPreviewFragment(
-                                    photoPath = photoFile.absolutePath
-                                )
-                            findNavController().navigate(action)
-                        }
+                        binding.ivLastPhoto.isClickable = true
                     }
                 }
             } catch (e: Exception) {

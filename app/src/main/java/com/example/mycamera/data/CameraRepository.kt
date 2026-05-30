@@ -8,6 +8,11 @@ import androidx.camera.view.PreviewView
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.LifecycleOwner
 import com.example.mycamera.callback.TackPhotoCallback
+import com.example.mycamera.manager.PhotoFileManager
+import com.example.mycamera.manager.PhotoFileManager.PICTURES_DIR_PATH
+import com.example.mycamera.manager.PhotoFileManager.PICTURES_PATH
+import com.example.mycamera.manager.PhotoFileManager.init
+import com.example.mycamera.manager.PhotoFileManager.storagePaths
 import com.example.mycamera.utils.LogUtil
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -122,7 +127,14 @@ class CameraRepository(private val context: Context) {
     private fun createPhotoFile(): File {
         val timeStamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.getDefault())
             .format(Date())
-        val storageDir = context.getExternalFilesDir("Pictures")
+        var storageDir = context.getExternalFilesDir(PICTURES_DIR_PATH)
+
+        if (storageDir==null){
+            storageDir = File(PICTURES_PATH)
+            if (storageDir.isDirectory && !storageDir.exists()){
+                storageDir.mkdirs()
+            }
+        }
         LogUtil.d(TAG, "createPhotoFile storageDir = ${storageDir}")
         return File.createTempFile(
             "JPEG_${timeStamp}_",
