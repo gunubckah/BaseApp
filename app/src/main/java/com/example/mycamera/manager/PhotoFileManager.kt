@@ -27,8 +27,10 @@ object PhotoFileManager {
 
     fun init(context: Context){
         _storagePaths.value = getAllStoragePaths(context)
-        PICTURES_PATH = _storagePaths.value?.externalPrivateRoot + PICTURES_DIR_PATH
-        VIDEOS_PATH = _storagePaths.value?.externalPrivateRoot + VIDEOS_DIR_PATH
+        // 直接使用 getExternalFilesDir(type) 获取准确路径，避免手动拼接出错
+        // 路径示例: /storage/emulated/0/Android/data/com.example.mycamera/files/Pictures
+        PICTURES_PATH = context.getExternalFilesDir(PICTURES_DIR_PATH)?.absolutePath
+        VIDEOS_PATH = context.getExternalFilesDir(VIDEOS_DIR_PATH)?.absolutePath
     }
 
     /**

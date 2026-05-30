@@ -9,6 +9,8 @@ import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
 import android.widget.Toast
+import androidx.appcompat.app.AlertDialog
+import androidx.core.content.FileProvider
 import androidx.fragment.app.Fragment
 import androidx.lifecycle.lifecycleScope
 import androidx.navigation.fragment.findNavController
@@ -124,26 +126,37 @@ class PreviewFragment : Fragment() {
     }
 
     private fun sharePhoto() {
-        val photoUri = Uri.fromFile(photoFile)
-
+        // 使用 FileProvider 安全传递 URI，修复 Android 7+ FileUriExposedException
+        val photoUri = FileProvider.getUriForFile(
+            requireContext(),
+            "${requireContext().packageName}.fileprovider",
+            photoFile
+        )
         val shareIntent = Intent().apply {
             action = Intent.ACTION_SEND
             type = "image/*"
             putExtra(Intent.EXTRA_STREAM, photoUri)
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         }
-
         val chooserIntent = Intent.createChooser(shareIntent, getString(R.string.share))
         startActivity(chooserIntent)
     }
 
     private fun deletePhoto() {
-        if (photoFile.exists() && photoFile.delete()) {
-            Toast.makeText(requireContext(), "照片已删除", Toast.LENGTH_SHORT).show()
-            findNavController().popBackStack()
-        } else {
-            Toast.makeText(requireContext(), "删除失败", Toast.LENGTH_SHORT).show()
-        }
+        // 添加二次确认对话框，防止误操作
+        AlertDialog.Builder(requireContext())
+            .setTitle("删除照片")
+            .setMessage("确定要删除这张照片吗？")
+            .setPositiveButton("确认删除") { _, _ ->
+                if (photoFile.exists() && photoFile.delete()) {
+                    Toast.makeText(requireContext(), "照片已删除", Toast.LENGTH_SHORT).show()
+                    findNavController().popBackStack()
+                } else {
+                    Toast.makeText(requireContext(), "删除失败", Toast.LENGTH_SHORT).show()
+                }
+            }
+            .setNegativeButton("取消", null)
+            .show()
     }
 
     private fun toggleFullscreen() {
