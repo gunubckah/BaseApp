@@ -11,13 +11,11 @@
         android:fillColor="#FFFFFF"
         android:pathData="M12,5v14M5,12h14" />
 
-    <!-- 圆形边框 - 注意：cx、cy、r 属性不加 android: 前缀 -->
-    <circle
+    <!-- 圆形边框：VectorDrawable 不支持 circle 元素，用两段圆弧路径绘制 -->
+    <path
         android:strokeColor="#FFFFFF"
         android:strokeWidth="1"
         android:fillColor="#00FFFFFF"
-        cx="12"
-        cy="12"
-        r="8" />
+        android:pathData="M20,12a8,8 0 1,1 -16,0a8,8 0 1,1 16,0" />
 
 </vector>

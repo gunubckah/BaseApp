@@ -1,9 +1,9 @@
 ﻿package com.example.mycamera
 
 import android.os.Bundle
+import androidx.activity.OnBackPressedCallback
 import androidx.appcompat.app.AppCompatActivity
 import androidx.navigation.fragment.NavHostFragment
-import androidx.navigation.ui.AppBarConfiguration
 import com.example.mycamera.databinding.ActivityMainBinding
 
 class MainActivity : AppCompatActivity() {
@@ -19,22 +19,18 @@ class MainActivity : AppCompatActivity() {
         val navHostFragment = supportFragmentManager
             .findFragmentById(R.id.nav_host_fragment) as NavHostFragment
         val navController = navHostFragment.navController
-        AppBarConfiguration(navController.graph)
 
         // 隐藏 ActionBar（相机需要全屏）
         supportActionBar?.hide()
-    }
 
-    @Suppress("OVERRIDE_DEPRECATION")
-    override fun onBackPressed() {
-        val navHostFragment = supportFragmentManager
-            .findFragmentById(R.id.nav_host_fragment) as NavHostFragment
-        val navController = navHostFragment.navController
-
-        if (navController.currentDestination?.id == R.id.mainFragment) {
-            super.onBackPressed()
-        } else {
-            navController.popBackStack()
-        }
+        onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
+            override fun handleOnBackPressed() {
+                if (navController.currentDestination?.id == R.id.mainFragment) {
+                    finish()
+                } else {
+                    navController.popBackStack()
+                }
+            }
+        })
     }
 }

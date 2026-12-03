@@ -9,7 +9,7 @@
         android:id="@+id/mainFragment"
         android:name="com.example.mycamera.fragment.CameraFragment"
         android:label="MainActivity"
-        tools:layout="@layout/activity_main">
+        tools:layout="@layout/fragment_camera">
 
         <action
             android:id="@+id/action_mainFragment_to_previewFragment"
@@ -24,7 +24,7 @@
         tools:layout="@layout/fragment_preview">
 
         <argument
-            android:name="photoPath"
+            android:name="photoUri"
             app:argType="string" />
 
     </fragment>

@@ -5,22 +5,22 @@ import androidx.navigation.NavArgs
 import java.io.Serializable
 
 class PreviewFragmentArgs : NavArgs, Serializable {
-    val photoPath: String
-    
-    constructor(photoPath: String) {
-        this.photoPath = photoPath
+    val photoUri: String
+
+    constructor(photoUri: String) {
+        this.photoUri = photoUri
     }
-    
+
     constructor(bundle: Bundle) {
-        photoPath = bundle.getString("photoPath", "")
+        photoUri = bundle.getString("photoUri", "")
     }
-    
+
     fun toBundle(): Bundle {
         val result = Bundle()
-        result.putString("photoPath", photoPath)
+        result.putString("photoUri", photoUri)
         return result
     }
-    
+
     companion object {
         @JvmStatic
         fun fromBundle(bundle: Bundle): PreviewFragmentArgs {

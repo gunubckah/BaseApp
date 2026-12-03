@@ -15,7 +15,7 @@ object PhotoFileManager {
     const val PICTURES_DIR_PATH = "Pictures"
 
     // 存储视频的文件夹
-    const val VIDEOS_DIR_PATH = "videos"
+    const val VIDEOS_DIR_PATH = "Videos"
 
     // 图片的存储路径
     var PICTURES_PATH: String? = null

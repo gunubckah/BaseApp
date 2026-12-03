@@ -1,5 +1,6 @@
 package com.example.mycamera.fragment
 
+import android.Manifest
 import android.animation.Animator
 import android.animation.AnimatorListenerAdapter
 import android.animation.AnimatorSet
@@ -8,15 +9,13 @@ import android.animation.PropertyValuesHolder
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
-import android.graphics.BitmapFactory
-import android.graphics.Matrix
-import android.media.ExifInterface
+import android.graphics.Color
+import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
-import android.os.Message
 import android.provider.Settings
 import android.util.Log
 import android.view.GestureDetector
@@ -30,20 +29,21 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AlertDialog
 import androidx.core.content.ContextCompat
 import androidx.fragment.app.Fragment
+import androidx.lifecycle.lifecycleScope
 import androidx.navigation.fragment.findNavController
+import com.bumptech.glide.Glide
+import com.bumptech.glide.load.resource.drawable.DrawableTransitionOptions
 import com.example.mycamera.R
 import com.example.mycamera.callback.TackPhotoCallback
 import com.example.mycamera.data.CameraRepository
+import com.example.mycamera.data.PhotoStorage
 import com.example.mycamera.databinding.FragmentCameraBinding
-import com.example.mycamera.manager.PhotoFileManager.PICTURES_PATH
 import com.example.mycamera.presentation.CameraFragmentDirections
 import com.example.mycamera.utils.LogUtil
-import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import java.io.File
-import java.io.IOException
+import java.util.Locale
 
 class CameraFragment : Fragment() {
 
@@ -56,43 +56,57 @@ class CameraFragment : Fragment() {
     // 网格线开关状态
     private var isGridVisible = false
 
-    private val mHandle = Handler(Looper.getMainLooper()) { msg ->
-        when (msg.what) {
-            UPDATE_PREVIEW_PHOTO -> {
-                updateLastPhotoPreview(msg.obj as File)
-                true
-            }
-            else -> false
-        }
-    }
+    // 拍照/视频 模式
+    private enum class CaptureMode { PHOTO, VIDEO }
+    private var captureMode = CaptureMode.PHOTO
 
-    // 需要申请的权限列表（Android 13+ 额外需要媒体读取权限）
+    // 拍照中标记，避免重复点击
+    private var isCapturing = false
+
+    // 拍照超时保护，避免回调丢失后按钮一直不可用
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private var captureTimeout: Runnable? = null
+
+    // 最近一张照片引用（content:// 或文件路径）；视频缩略图时为 null
+    private var lastPhotoReference: String? = null
+
+    // 录制计时
+    private var recordingSeconds = 0
+    private var timerHandler: Handler? = null
+    private var timerRunnable: Runnable? = null
+
+    // 录制动画（红点闪烁）
+    private var dotBlinkAnimator: ObjectAnimator? = null
+
+    // 需要申请的权限：CAMERA 必需；RECORD_AUDIO 可选；API 28 及以下写公共相册需要存储权限
     private val requiredPermissions: Array<String>
-        get() = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            arrayOf(
-                android.Manifest.permission.CAMERA,
-                android.Manifest.permission.READ_MEDIA_IMAGES
-            )
-        } else {
-            arrayOf(android.Manifest.permission.CAMERA)
-        }
+        get() = buildList {
+            add(Manifest.permission.CAMERA)
+            add(Manifest.permission.RECORD_AUDIO)
+            if (Build.VERSION.SDK_INT <= Build.VERSION_CODES.P) {
+                add(Manifest.permission.WRITE_EXTERNAL_STORAGE)
+            }
+        }.toTypedArray()
 
     // 权限请求启动器
     private val requestPermissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
     ) { permissions ->
-        val allGranted = permissions.entries.all { it.value }
-        if (allGranted) {
-            startCamera()
+        // 相机权限是必须的；录音/存储权限拒绝不影响相机启动
+        val cameraGranted = permissions[Manifest.permission.CAMERA] == true
+        if (cameraGranted) {
+            if (_binding != null) startCamera()
         } else {
-            // 检查是否有权限被永久拒绝
-            val permanentlyDenied = permissions.entries.any { (permission, granted) ->
-                !granted && !shouldShowRequestPermissionRationale(permission)
-            }
+            val permanentlyDenied =
+                !shouldShowRequestPermissionRationale(Manifest.permission.CAMERA)
             if (permanentlyDenied) {
                 showPermissionSettingsDialog()
             } else {
-                Toast.makeText(requireContext(), "需要相机权限才能使用应用", Toast.LENGTH_SHORT).show()
+                Toast.makeText(
+                    requireContext(),
+                    R.string.camera_permission_required,
+                    Toast.LENGTH_SHORT
+                ).show()
             }
         }
     }
@@ -117,8 +131,11 @@ class CameraFragment : Fragment() {
 
         cameraRepository = CameraRepository(requireContext())
 
-        if (allPermissionsGranted()) {
-            startCamera()
+        if (hasCameraPermission()) {
+            // 等 PreviewView attach 后再启动，确保能拿到正确的 display 旋转信息
+            binding.previewView.post {
+                if (_binding != null) startCamera()
+            }
         } else {
             requestPermissions()
         }
@@ -127,18 +144,14 @@ class CameraFragment : Fragment() {
         setupClickListeners()
         setupTouchListener()
         loadLastImage()
-        addObservers()
-        initViews()
     }
 
-    private fun initViews() {
-        binding.ivLastPhoto.isClickable = false
-    }
-
-    private fun allPermissionsGranted(): Boolean {
-        return requiredPermissions.all {
-            ContextCompat.checkSelfPermission(requireContext(), it) == PackageManager.PERMISSION_GRANTED
-        }
+    // 只以相机权限作为启动门槛；媒体/存储权限不应阻塞相机
+    private fun hasCameraPermission(): Boolean {
+        return ContextCompat.checkSelfPermission(
+            requireContext(),
+            Manifest.permission.CAMERA
+        ) == PackageManager.PERMISSION_GRANTED
     }
 
     private fun requestPermissions() {
@@ -148,15 +161,15 @@ class CameraFragment : Fragment() {
     // 引导用户前往系统设置手动开启权限
     private fun showPermissionSettingsDialog() {
         AlertDialog.Builder(requireContext())
-            .setTitle("权限被拒绝")
-            .setMessage("相机权限已被永久拒绝，请前往设置手动开启相机权限。")
-            .setPositiveButton("前往设置") { _, _ ->
+            .setTitle(R.string.permission_denied_title)
+            .setMessage(R.string.permission_denied_message)
+            .setPositiveButton(R.string.go_to_settings) { _, _ ->
                 val intent = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
                     data = Uri.fromParts("package", requireContext().packageName, null)
                 }
                 startActivity(intent)
             }
-            .setNegativeButton("取消", null)
+            .setNegativeButton(R.string.cancel, null)
             .show()
     }
 
@@ -176,7 +189,9 @@ class CameraFragment : Fragment() {
             requireContext(),
             object : GestureDetector.SimpleOnGestureListener() {
                 override fun onSingleTapUp(e: MotionEvent): Boolean {
+                    // 对焦坐标传给 CameraX（相对于 previewView）
                     cameraRepository.setFocus(e.x, e.y)
+                    // 在 previewContainer FrameLayout 内绝对定位显示对焦框
                     showFocusIndicator(e.x, e.y)
                     return true
                 }
@@ -184,32 +199,29 @@ class CameraFragment : Fragment() {
         )
     }
 
-    // 给预览区域设置触摸监听，同时处理缩放和对焦
+    // 触摸监听设置在 previewContainer（FrameLayout），同时转发给两个手势识别器
     private fun setupTouchListener() {
-        binding.previewView.setOnTouchListener { _, event ->
+        binding.previewContainer.setOnTouchListener { _, event ->
             scaleGestureDetector.onTouchEvent(event)
-            if (!scaleGestureDetector.isInProgress) {
-                tapGestureDetector.onTouchEvent(event)
-            }
+            tapGestureDetector.onTouchEvent(event)
             true
         }
     }
 
-    // 对焦指示框动画：出现 → 缩小到位 → 延迟后淡出
+    // 对焦指示框：在 FrameLayout(previewContainer) 内使用 setX/setY 绝对定位
     private fun showFocusIndicator(x: Float, y: Float) {
         val indicator = binding.focusIndicator
-        // 将对焦框移动到触摸位置（从视图中心偏移）
-        indicator.translationX = x - binding.previewView.width / 2f
-        indicator.translationY = y - binding.previewView.height / 2f
+        val halfSize = resources.getDimension(R.dimen.focus_indicator_size) / 2f
 
-        // 取消之前的动画
+        indicator.x = x - halfSize
+        indicator.y = y - halfSize
+
         indicator.animate().cancel()
-        indicator.visibility = View.VISIBLE
         indicator.alpha = 1f
         indicator.scaleX = 1.5f
         indicator.scaleY = 1.5f
+        indicator.visibility = View.VISIBLE
 
-        // 缩小到正常大小，然后延迟淡出消失
         indicator.animate()
             .scaleX(1f)
             .scaleY(1f)
@@ -226,80 +238,250 @@ class CameraFragment : Fragment() {
     }
 
     private fun setupClickListeners() {
-        binding.btnCapture.setOnClickListener { capturePhoto() }
+        binding.btnCapture.setOnClickListener { handleCaptureButton() }
         binding.btnSwitchCamera.setOnClickListener { switchCamera() }
         binding.btnFlash.setOnClickListener { toggleFlash() }
         binding.btnMode.setOnClickListener { toggleGrid() }
+        binding.ivLastPhoto.setOnClickListener { openLastPhoto() }
+        binding.tvModePhoto.setOnClickListener { switchCaptureMode(CaptureMode.PHOTO) }
+        binding.tvModeVideo.setOnClickListener { switchCaptureMode(CaptureMode.VIDEO) }
+    }
+
+    // 快门/录制按钮：根据当前模式分发逻辑
+    private fun handleCaptureButton() {
+        when (captureMode) {
+            CaptureMode.PHOTO -> capturePhoto()
+            CaptureMode.VIDEO -> {
+                if (cameraRepository.isRecording()) stopVideoRecording()
+                else startVideoRecording()
+            }
+        }
+    }
+
+    // 切换拍照/视频模式
+    private fun switchCaptureMode(mode: CaptureMode) {
+        if (captureMode == mode) return
+        if (cameraRepository.isRecording()) {
+            Toast.makeText(requireContext(), R.string.recording_busy, Toast.LENGTH_SHORT).show()
+            return
+        }
+        captureMode = mode
+        when (mode) {
+            CaptureMode.PHOTO -> {
+                binding.tvModePhoto.apply {
+                    setTextColor(Color.WHITE)
+                    setTypeface(null, android.graphics.Typeface.BOLD)
+                }
+                binding.tvModeVideo.apply {
+                    setTextColor(Color.parseColor("#80FFFFFF"))
+                    setTypeface(null, android.graphics.Typeface.NORMAL)
+                }
+                binding.btnCapture.setImageResource(R.drawable.ic_camera)
+            }
+            CaptureMode.VIDEO -> {
+                binding.tvModeVideo.apply {
+                    setTextColor(Color.WHITE)
+                    setTypeface(null, android.graphics.Typeface.BOLD)
+                }
+                binding.tvModePhoto.apply {
+                    setTextColor(Color.parseColor("#80FFFFFF"))
+                    setTypeface(null, android.graphics.Typeface.NORMAL)
+                }
+                binding.btnCapture.setImageResource(R.drawable.ic_video_camera)
+            }
+        }
+    }
+
+    // 开始视频录制
+    private fun startVideoRecording() {
+        if (cameraRepository.isRecording()) return
+
+        // 检查并提示录音权限状态
+        val hasAudio = ContextCompat.checkSelfPermission(
+            requireContext(),
+            Manifest.permission.RECORD_AUDIO
+        ) == PackageManager.PERMISSION_GRANTED
+        if (!hasAudio) {
+            Toast.makeText(
+                requireContext(),
+                R.string.no_audio_permission,
+                Toast.LENGTH_SHORT
+            ).show()
+        }
+
+        cameraRepository.startVideoRecording(
+            onStart = {
+                val b = _binding ?: return@startVideoRecording
+                b.btnCapture.setImageResource(R.drawable.ic_stop_record)
+                b.recordingIndicator.visibility = View.VISIBLE
+                startRecordingTimer()
+                startDotBlink()
+            },
+            onFinalize = { success, filePath ->
+                val b = _binding ?: return@startVideoRecording
+                b.btnCapture.setImageResource(R.drawable.ic_video_camera)
+                b.recordingIndicator.visibility = View.GONE
+                stopRecordingTimer()
+                stopDotBlink()
+                val msg = if (success) R.string.video_saved else R.string.video_save_failed
+                Toast.makeText(requireContext(), msg, Toast.LENGTH_SHORT).show()
+                if (success && filePath.isNotEmpty()) updateLastVideoPreview(filePath)
+            }
+        )
+    }
+
+    // 停止视频录制（UI 在 onFinalize 回调中统一处理）
+    private fun stopVideoRecording() {
+        cameraRepository.stopVideoRecording()
+    }
+
+    // 录制计时器
+    private fun startRecordingTimer() {
+        recordingSeconds = 0
+        updateTimerDisplay()
+        val runnable = object : Runnable {
+            override fun run() {
+                recordingSeconds++
+                updateTimerDisplay()
+                timerHandler?.postDelayed(this, 1000)
+            }
+        }
+        timerRunnable = runnable
+        timerHandler = Handler(Looper.getMainLooper()).also {
+            it.postDelayed(runnable, 1000)
+        }
+    }
+
+    private fun stopRecordingTimer() {
+        timerRunnable?.let { timerHandler?.removeCallbacks(it) }
+        timerHandler = null
+        timerRunnable = null
+        recordingSeconds = 0
+    }
+
+    private fun updateTimerDisplay() {
+        val m = recordingSeconds / 60
+        val s = recordingSeconds % 60
+        _binding?.tvRecordTimer?.text = String.format(Locale.US, "%02d:%02d", m, s)
+    }
+
+    // 录制红点闪烁动画
+    private fun startDotBlink() {
+        dotBlinkAnimator = ObjectAnimator.ofFloat(binding.recordingDot, View.ALPHA, 1f, 0f).apply {
+            duration = 600
+            repeatCount = ObjectAnimator.INFINITE
+            repeatMode = ObjectAnimator.REVERSE
+            start()
+        }
+    }
+
+    private fun stopDotBlink() {
+        dotBlinkAnimator?.cancel()
+        dotBlinkAnimator = null
+        _binding?.recordingDot?.alpha = 1f
     }
 
     private fun startCamera() {
-        CoroutineScope(Dispatchers.Main).launch {
+        val currentBinding = _binding ?: return
+        viewLifecycleOwner.lifecycleScope.launch {
+            if (view == null) return@launch
             try {
                 cameraRepository.startCamera(
-                    previewView = binding.previewView,
+                    previewView = currentBinding.previewView,
                     lifecycleOwner = viewLifecycleOwner
                 )
             } catch (e: Exception) {
-                Toast.makeText(requireContext(), "相机启动失败: ${e.message}", Toast.LENGTH_LONG).show()
+                Toast.makeText(
+                    requireContext(),
+                    getString(R.string.camera_start_failed, e.message ?: ""),
+                    Toast.LENGTH_LONG
+                ).show()
             }
         }
     }
 
-    private fun addObservers() {
-        binding.ivLastPhoto.setOnClickListener {
-            LogUtil.d(TAG, "ivLastPhoto has clicked")
-            getLastPhoto()?.let { photoFile ->
-                val action = CameraFragmentDirections
-                    .actionCameraFragmentToPreviewFragment(photoPath = photoFile.absolutePath)
-                findNavController().navigate(action)
-            }
-        }
-    }
-
-    private fun getLastPhoto(): File? {
-        val lastFileDir = File(PICTURES_PATH ?: return null)
-        if (!lastFileDir.exists() || !lastFileDir.isDirectory) return null
-        return lastFileDir.listFiles { file ->
-            file.isFile && file.extension.lowercase() in listOf("jpg", "jpeg", "png", "gif", "webp")
-        }?.maxByOrNull { it.lastModified() }
-    }
-
+    // 读取最近一张照片并显示为缩略图
     private fun loadLastImage() {
-        getLastPhoto()?.let { photoFile ->
-            updateLastPhotoPreview(photoFile)
-            LogUtil.d(TAG, "最新图片路径: ${photoFile.absolutePath}")
-        } ?: LogUtil.d(TAG, "未找到图片文件")
+        val latest = PhotoStorage.latest(requireContext())
+        if (latest != null) {
+            updateLastPhotoPreview(latest)
+            LogUtil.d(TAG, "最近照片: $latest")
+        } else {
+            LogUtil.d(TAG, "未找到照片文件")
+        }
     }
 
     private fun capturePhoto() {
-        CoroutineScope(Dispatchers.IO).launch {
-            val photoFile = cameraRepository.takePhoto(object : TackPhotoCallback {
-                override fun onSuccess(path: String) {
-                    val updateMsg = Message.obtain(mHandle, UPDATE_PREVIEW_PHOTO)
-                    updateMsg.obj = File(path)
-                    mHandle.sendMessage(updateMsg)
-                }
+        if (isCapturing) return
+        LogUtil.d(TAG, "开始拍照流程")
+        isCapturing = true
+        _binding?.btnCapture?.isEnabled = false
+        startCaptureTimeout()
 
-                override fun onFailed() {
-                    LogUtil.e(TAG, "takePhoto save photo failed")
-                }
-            })
-            if (photoFile != null) {
-                withContext(Dispatchers.Main) {
-                    showCaptureAnimation()
-                    Toast.makeText(requireContext(), "照片已保存", Toast.LENGTH_SHORT).show()
-                }
+        cameraRepository.takePhoto(object : TackPhotoCallback {
+            override fun onSuccess(reference: String) {
+                cancelCaptureTimeout()
+                isCapturing = false
+                val b = _binding ?: return
+                b.btnCapture.isEnabled = true
+                showCaptureAnimation()
+                Toast.makeText(requireContext(), R.string.photo_saved, Toast.LENGTH_SHORT).show()
+                updateLastPhotoPreview(reference)
+                LogUtil.d(TAG, "拍照成功: $reference")
             }
-        }
+
+            override fun onFailed() {
+                cancelCaptureTimeout()
+                isCapturing = false
+                _binding?.btnCapture?.isEnabled = true
+                Toast.makeText(
+                    requireContext(),
+                    R.string.photo_save_failed,
+                    Toast.LENGTH_SHORT
+                ).show()
+                LogUtil.e(TAG, "拍照失败")
+            }
+        })
     }
 
-    // 修复：切换摄像头后重新启动相机（挂起函数，在协程内调用）
+    private fun startCaptureTimeout() {
+        cancelCaptureTimeout()
+        val timeout = Runnable {
+            if (isCapturing) {
+                isCapturing = false
+                _binding?.btnCapture?.isEnabled = true
+                Toast.makeText(
+                    requireContext(),
+                    R.string.photo_capture_timeout,
+                    Toast.LENGTH_SHORT
+                ).show()
+                LogUtil.e(TAG, "拍照超时")
+            }
+        }
+        captureTimeout = timeout
+        mainHandler.postDelayed(timeout, CAPTURE_TIMEOUT_MS)
+    }
+
+    private fun cancelCaptureTimeout() {
+        captureTimeout?.let { mainHandler.removeCallbacks(it) }
+        captureTimeout = null
+    }
+
+    // 切换摄像头后重新启动相机
     private fun switchCamera() {
-        CoroutineScope(Dispatchers.Main).launch {
+        if (cameraRepository.isRecording()) {
+            Toast.makeText(requireContext(), R.string.recording_busy, Toast.LENGTH_SHORT).show()
+            return
+        }
+        viewLifecycleOwner.lifecycleScope.launch {
             try {
                 cameraRepository.switchCamera()
             } catch (e: Exception) {
-                Toast.makeText(requireContext(), "摄像头切换失败: ${e.message}", Toast.LENGTH_SHORT).show()
+                Toast.makeText(
+                    requireContext(),
+                    getString(R.string.camera_switch_failed, e.message ?: ""),
+                    Toast.LENGTH_SHORT
+                ).show()
             }
         }
     }
@@ -315,17 +497,18 @@ class CameraFragment : Fragment() {
             CameraRepository.FlashMode.ON -> R.drawable.ic_flash_on
             CameraRepository.FlashMode.AUTO -> R.drawable.ic_flash_auto
         }
-        binding.btnFlash.setImageResource(iconRes)
+        _binding?.btnFlash?.setImageResource(iconRes)
     }
 
     // 网格线切换
     private fun toggleGrid() {
         isGridVisible = !isGridVisible
-        binding.gridOverlay.visibility = if (isGridVisible) View.VISIBLE else View.GONE
+        _binding?.gridOverlay?.visibility = if (isGridVisible) View.VISIBLE else View.GONE
     }
 
     private fun showCaptureAnimation() {
-        val captureRing = binding.captureRing
+        val b = _binding ?: return
+        val captureRing = b.captureRing
         captureRing.visibility = View.VISIBLE
 
         val scaleAnim = ObjectAnimator.ofPropertyValuesHolder(
@@ -343,57 +526,52 @@ class CameraFragment : Fragment() {
             playTogether(scaleAnim, alphaAnim)
             addListener(object : AnimatorListenerAdapter() {
                 override fun onAnimationEnd(animation: Animator) {
-                    captureRing.visibility = View.INVISIBLE
+                    _binding?.captureRing?.visibility = View.INVISIBLE
                 }
             })
             start()
         }
     }
 
-    private fun updateLastPhotoPreview(photoFile: File) {
-        CoroutineScope(Dispatchers.IO).launch {
-            try {
-                val thumbnail = createThumbnail(photoFile, 200, 200)
-                withContext(Dispatchers.Main) {
-                    thumbnail?.let {
-                        val fadeIn = ObjectAnimator.ofFloat(binding.ivLastPhoto, View.ALPHA, 0f, 1f)
-                        fadeIn.duration = 300
-                        fadeIn.start()
-                        binding.ivLastPhoto.setImageBitmap(it)
-                        binding.ivLastPhoto.isClickable = true
-                    }
+    // 使用 Glide 加载缩略图：自动处理 content://、EXIF 方向与采样
+    private fun updateLastPhotoPreview(reference: String) {
+        lastPhotoReference = reference
+        val b = _binding ?: return
+        b.ivLastPhoto.isClickable = true
+        Glide.with(this)
+            .load(reference)
+            .override(200, 200)
+            .centerCrop()
+            .transition(DrawableTransitionOptions.withCrossFade(300))
+            .into(b.ivLastPhoto)
+    }
+
+    private fun updateLastVideoPreview(filePath: String) {
+        lastPhotoReference = null
+        val b = _binding ?: return
+        b.ivLastPhoto.isClickable = true
+
+        viewLifecycleOwner.lifecycleScope.launch {
+            val thumbnail = withContext(Dispatchers.IO) {
+                createVideoThumbnail(filePath, 200, 200)
+            }
+            _binding?.let { current ->
+                thumbnail?.let {
+                    current.ivLastPhoto.setImageBitmap(it)
+                    current.ivLastPhoto.alpha = 0f
+                    current.ivLastPhoto.animate().alpha(1f).setDuration(300).start()
                 }
-            } catch (e: Exception) {
-                Log.e("CameraFragment", "更新预览图失败", e)
             }
         }
     }
 
-    private fun createThumbnail(file: File, reqWidth: Int, reqHeight: Int): Bitmap? {
+    private fun createVideoThumbnail(filePath: String, reqWidth: Int, reqHeight: Int): Bitmap? {
         return try {
-            val options = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-            BitmapFactory.decodeFile(file.absolutePath, options)
-
-            val (width, height) = options.outWidth to options.outHeight
-            var inSampleSize = 1
-            if (height > reqHeight || width > reqWidth) {
-                val halfHeight = height / 2
-                val halfWidth = width / 2
-                while ((halfHeight / inSampleSize) >= reqHeight && (halfWidth / inSampleSize) >= reqWidth) {
-                    inSampleSize *= 2
-                }
-            }
-
-            val decodeOptions = BitmapFactory.Options().apply {
-                this.inSampleSize = inSampleSize
-                inJustDecodeBounds = false
-                inPreferredConfig = Bitmap.Config.RGB_565
-            }
-            var bitmap = BitmapFactory.decodeFile(file.absolutePath, decodeOptions)
-            val rotation = getImageRotation(file.absolutePath)
-            if (rotation != 0 && bitmap != null) bitmap = rotateBitmap(bitmap, rotation)
-
-            bitmap?.let {
+            val retriever = MediaMetadataRetriever()
+            retriever.setDataSource(filePath)
+            val frame = retriever.getFrameAtTime(0, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+            retriever.release()
+            frame?.let {
                 val size = minOf(it.width, it.height)
                 val x = (it.width - size) / 2
                 val y = (it.height - size) / 2
@@ -402,38 +580,39 @@ class CameraFragment : Fragment() {
                 }
             }
         } catch (e: Exception) {
-            Log.e("Thumbnail", "创建缩略图失败", e)
+            Log.e(TAG, "创建视频缩略图失败", e)
             null
         }
     }
 
-    private fun getImageRotation(filePath: String): Int {
-        return try {
-            val exif = ExifInterface(filePath)
-            when (exif.getAttributeInt(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL)) {
-                ExifInterface.ORIENTATION_ROTATE_90 -> 90
-                ExifInterface.ORIENTATION_ROTATE_180 -> 180
-                ExifInterface.ORIENTATION_ROTATE_270 -> 270
-                else -> 0
-            }
-        } catch (e: IOException) {
-            0
+    // 点击缩略图：照片进入预览页；视频暂提示
+    private fun openLastPhoto() {
+        val reference = lastPhotoReference
+        if (reference.isNullOrEmpty()) {
+            Toast.makeText(
+                requireContext(),
+                R.string.video_preview_unavailable,
+                Toast.LENGTH_SHORT
+            ).show()
+            return
         }
-    }
-
-    private fun rotateBitmap(source: Bitmap, angle: Int): Bitmap {
-        val matrix = Matrix().apply { postRotate(angle.toFloat()) }
-        return Bitmap.createBitmap(source, 0, 0, source.width, source.height, matrix, true)
+        findNavController().navigate(
+            CameraFragmentDirections.actionCameraFragmentToPreviewFragment(reference)
+        )
     }
 
     override fun onDestroyView() {
         super.onDestroyView()
+        cancelCaptureTimeout()
+        stopRecordingTimer()
+        stopDotBlink()
         cameraRepository.cleanup()
+        isCapturing = false
+        lastPhotoReference = null
         _binding = null
     }
 
     companion object {
-        private const val UPDATE_PREVIEW_PHOTO = 1001
+        private const val CAPTURE_TIMEOUT_MS = 8000L
     }
 }
-

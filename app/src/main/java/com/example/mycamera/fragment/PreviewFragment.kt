@@ -1,36 +1,32 @@
 package com.example.mycamera.fragment
 
 import android.content.Intent
-import android.graphics.Bitmap
-import android.graphics.BitmapFactory
-import android.net.Uri
 import android.os.Bundle
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
 import android.widget.Toast
 import androidx.appcompat.app.AlertDialog
-import androidx.core.content.FileProvider
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import androidx.fragment.app.Fragment
-import androidx.lifecycle.lifecycleScope
 import androidx.navigation.fragment.findNavController
 import androidx.navigation.fragment.navArgs
+import com.bumptech.glide.Glide
 import com.example.mycamera.R
+import com.example.mycamera.data.PhotoStorage
 import com.example.mycamera.databinding.FragmentPreviewBinding
 import com.example.mycamera.presentation.PreviewFragmentArgs
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
-import java.io.File
 
 class PreviewFragment : Fragment() {
 
     private var _binding: FragmentPreviewBinding? = null
     private val binding get() = _binding!!
 
-    private lateinit var photoFile: File
+    // content:// URI 或文件绝对路径
+    private lateinit var photoReference: String
 
-    // 使用导航参数传递照片路径
     private val args: PreviewFragmentArgs by navArgs()
 
     override fun onCreateView(
@@ -45,17 +41,15 @@ class PreviewFragment : Fragment() {
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
         super.onViewCreated(view, savedInstanceState)
 
-        // 从导航参数获取照片路径
-        val photoPath = args.photoPath
-        if (photoPath.isNullOrEmpty()) {
-            Toast.makeText(requireContext(), "照片路径无效", Toast.LENGTH_SHORT).show()
+        photoReference = args.photoUri
+        if (photoReference.isEmpty()) {
+            Toast.makeText(requireContext(), R.string.invalid_photo, Toast.LENGTH_SHORT).show()
             findNavController().popBackStack()
             return
         }
 
-        photoFile = File(photoPath)
-        if (!photoFile.exists()) {
-            Toast.makeText(requireContext(), "照片文件不存在", Toast.LENGTH_SHORT).show()
+        if (!PhotoStorage.exists(requireContext(), photoReference)) {
+            Toast.makeText(requireContext(), R.string.photo_not_found, Toast.LENGTH_SHORT).show()
             findNavController().popBackStack()
             return
         }
@@ -71,115 +65,94 @@ class PreviewFragment : Fragment() {
         }
     }
 
+    // Glide 加载：自动处理 EXIF 方向、采样与 content:// URI
     private fun loadImage() {
-        // 使用协程在后台线程加载图片
-        viewLifecycleOwner.lifecycleScope.launch(Dispatchers.IO) {
-            try {
-                val options = BitmapFactory.Options().apply {
-                    inJustDecodeBounds = true
-                }
-                BitmapFactory.decodeFile(photoFile.absolutePath, options)
+        Glide.with(this)
+            .load(photoReference)
+            .into(binding.ivPreview)
 
-                val screenWidth = resources.displayMetrics.widthPixels
-                val sampleSize = (options.outWidth / screenWidth).coerceAtLeast(1)
-
-                val decodeOptions = BitmapFactory.Options().apply {
-                    inSampleSize = sampleSize
-                    inJustDecodeBounds = false
-                    inPreferredConfig = Bitmap.Config.RGB_565
-                }
-
-                val bitmap = BitmapFactory.decodeFile(photoFile.absolutePath, decodeOptions)
-
-                withContext(Dispatchers.Main) {
-                    binding.ivPreview.setImageBitmap(bitmap)
-
-                    // 添加图片点击效果
-                    binding.ivPreview.setOnClickListener {
-                        toggleFullscreen()
-                    }
-                }
-            } catch (e: Exception) {
-                withContext(Dispatchers.Main) {
-                    Toast.makeText(
-                        requireContext(),
-                        "图片加载失败: ${e.message}",
-                        Toast.LENGTH_SHORT
-                    ).show()
-                }
-            }
+        binding.ivPreview.setOnClickListener {
+            toggleFullscreen()
         }
     }
 
     private fun setupButtons() {
-        binding.btnShare.setOnClickListener {
-            sharePhoto()
-        }
-
-        binding.btnDelete.setOnClickListener {
-            deletePhoto()
-        }
-
-        binding.btnClose.setOnClickListener {
-            findNavController().popBackStack()
-        }
+        binding.btnShare.setOnClickListener { sharePhoto() }
+        binding.btnDelete.setOnClickListener { deletePhoto() }
+        binding.btnClose.setOnClickListener { findNavController().popBackStack() }
     }
 
     private fun sharePhoto() {
-        // 使用 FileProvider 安全传递 URI，修复 Android 7+ FileUriExposedException
-        val photoUri = FileProvider.getUriForFile(
-            requireContext(),
-            "${requireContext().packageName}.fileprovider",
-            photoFile
-        )
+        val uri = try {
+            PhotoStorage.shareUri(requireContext(), photoReference)
+        } catch (e: Exception) {
+            Toast.makeText(requireContext(), R.string.share_failed, Toast.LENGTH_SHORT).show()
+            return
+        }
+
         val shareIntent = Intent().apply {
             action = Intent.ACTION_SEND
-            type = "image/*"
-            putExtra(Intent.EXTRA_STREAM, photoUri)
+            type = "image/jpeg"
+            putExtra(Intent.EXTRA_STREAM, uri)
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         }
-        val chooserIntent = Intent.createChooser(shareIntent, getString(R.string.share))
-        startActivity(chooserIntent)
+        try {
+            startActivity(
+                Intent.createChooser(shareIntent, getString(R.string.share))
+            )
+        } catch (e: Exception) {
+            Toast.makeText(requireContext(), R.string.share_failed, Toast.LENGTH_SHORT).show()
+        }
     }
 
     private fun deletePhoto() {
-        // 添加二次确认对话框，防止误操作
         AlertDialog.Builder(requireContext())
-            .setTitle("删除照片")
-            .setMessage("确定要删除这张照片吗？")
-            .setPositiveButton("确认删除") { _, _ ->
-                if (photoFile.exists() && photoFile.delete()) {
-                    Toast.makeText(requireContext(), "照片已删除", Toast.LENGTH_SHORT).show()
+            .setTitle(R.string.delete_photo_title)
+            .setMessage(R.string.delete_photo_message)
+            .setPositiveButton(R.string.confirm_delete) { _, _ ->
+                if (PhotoStorage.delete(requireContext(), photoReference)) {
+                    Toast.makeText(
+                        requireContext(),
+                        R.string.photo_deleted,
+                        Toast.LENGTH_SHORT
+                    ).show()
                     findNavController().popBackStack()
                 } else {
-                    Toast.makeText(requireContext(), "删除失败", Toast.LENGTH_SHORT).show()
+                    Toast.makeText(
+                        requireContext(),
+                        R.string.delete_failed,
+                        Toast.LENGTH_SHORT
+                    ).show()
                 }
             }
-            .setNegativeButton("取消", null)
+            .setNegativeButton(R.string.cancel, null)
             .show()
     }
 
     private fun toggleFullscreen() {
-        val isToolbarVisible = binding.appBarLayout.visibility == View.VISIBLE
-        val isBottomLayoutVisible = binding.controlsLayout.visibility == View.VISIBLE
+        val enteringFullscreen = binding.appBarLayout.visibility == View.VISIBLE
 
-        binding.appBarLayout.visibility = if (isToolbarVisible) View.GONE else View.VISIBLE
-        binding.controlsLayout.visibility = if (isBottomLayoutVisible) View.GONE else View.VISIBLE
+        binding.appBarLayout.visibility = if (enteringFullscreen) View.GONE else View.VISIBLE
+        binding.controlsLayout.visibility = if (enteringFullscreen) View.GONE else View.VISIBLE
 
-        // 切换全屏状态
-        if (isToolbarVisible) {
-            activity?.window?.decorView?.systemUiVisibility = (
-                    View.SYSTEM_UI_FLAG_FULLSCREEN or
-                            View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or
-                            View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
-                    )
+        val window = requireActivity().window
+        val controller = WindowCompat.getInsetsController(window, window.decorView)
+        if (enteringFullscreen) {
+            controller.systemBarsBehavior =
+                WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            controller.hide(WindowInsetsCompat.Type.systemBars())
         } else {
-            activity?.window?.decorView?.systemUiVisibility = View.SYSTEM_UI_FLAG_VISIBLE
+            controller.show(WindowInsetsCompat.Type.systemBars())
         }
     }
 
     override fun onDestroyView() {
         super.onDestroyView()
+        // 离开预览页时恢复系统栏，避免影响相机页
+        activity?.window?.let { window ->
+            WindowCompat.getInsetsController(window, window.decorView)
+                .show(WindowInsetsCompat.Type.systemBars())
+        }
         _binding = null
     }
 }

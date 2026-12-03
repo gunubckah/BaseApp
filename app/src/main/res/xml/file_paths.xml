@@ -1,7 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <paths>
-    <!-- 应用私有外部存储 Pictures 目录 -->
+    <!-- 应用私有外部存储 Pictures 目录（无存储权限时的降级路径） -->
     <external-files-path name="my_pictures" path="Pictures/" />
     <!-- 应用私有外部存储根目录（备用） -->
     <external-files-path name="my_files" path="." />
+    <!-- 公共相册目录（API 28 及以下直接写入时使用） -->
+    <external-path name="my_dcim" path="DCIM/MyCamera/" />
 </paths>

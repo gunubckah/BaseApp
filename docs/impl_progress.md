@@ -4,20 +4,30 @@
 > 最后更新：2026-05-30  
 > 状态说明：✅ 已完成  🔄 实现中  ❌ 待实现  🐛 有Bug待修
 
+> **2026-12-03 修订说明**：本轮完成相机稳定性、权限、系统相册落盘、预览页、录像守卫等修复，详见 `docs/fix_report.md`。以下历史条目中与现状冲突的部分，以 `CLAUDE.md` 和 `fix_report.md` 为准，重点包括：
+> - F-01：`READ_MEDIA_IMAGES` 不再作为相机启动条件，仅在 Manifest 声明；
+> - F-03：照片改为 API 29+ 写 MediaStore `DCIM/MyCamera`，API 24–28 写公共 DCIM 或降级私有目录；
+> - F-08/F-09/F-10：预览、分享、删除统一走 `PhotoStorage`，预览用 Glide 处理 EXIF；
+> - F-12：缩略图点击已恢复，照片可进入预览页；
+> - F-15：视频目录统一为 `Videos`，录制中禁止切摄像头/切模式。
+
+
 ---
 
-## 当前总进度：14 / 14 个功能完成 ✅
+## 当前总进度：16 / 16 个功能完成 ✅（含 4 个 Bug 修复）
 
 ---
 
 ## 一、功能实现清单
 
 ### F-01 应用启动与权限申请
-**状态：✅ 已完成**  
+**状态：✅ 已完成（已修复 Bug B-11）**  
 - [x] 相机权限申请（ActivityResultContracts）  
 - [x] 权限拒绝后 Toast 提示  
 - [x] 权限永久拒绝后跳转系统设置（showPermissionSettingsDialog）  
 - [x] Android 13+ READ_MEDIA_IMAGES 权限声明与申请（Build.VERSION_CODES.TIRAMISU 分支）  
+- [x] RECORD_AUDIO 权限加入启动时申请列表（修复 B-11：录音权限从未申请导致无法在系统设置中开启）  
+- [x] 权限回调仅以 CAMERA 权限作为相机启动条件，RECORD_AUDIO 拒绝时仍启动相机（录制无声音视频）  
 **完成时间：** 2026-05-30
 
 ---
@@ -62,12 +72,13 @@
 ---
 
 ### F-06 点击对焦
-**状态：✅ 已完成**  
+**状态：✅ 已完成（已修复 Bug B-08）**  
 - [x] PreviewView 触摸监听（setupTouchListener）  
 - [x] FocusMeteringAction 构建与触发（CameraRepository.setFocus）  
-- [x] 对焦框显示与位置定位（focusIndicator View，translationX/Y 定位）  
+- [x] 对焦框显示与位置定位（focusIndicator 在 FrameLayout previewContainer 内，用 setX/setY 绝对定位）  
 - [x] 对焦框缩小 + 延迟淡出动画（showFocusIndicator）  
 - [x] 自动取消对焦（3秒 autoCancelDuration）  
+- [x] 触摸监听移至 previewContainer，同时转发给 scaleGestureDetector 和 tapGestureDetector（修复两个手势互斥问题）  
 **完成时间：** 2026-05-30
 
 ---
@@ -121,13 +132,14 @@
 ---
 
 ### F-12 底部缩略图加载
-**状态：✅ 已完成**  
+**状态：✅ 已完成（已修复 Bug B-09、B-10）**  
 - [x] 应用启动时加载最近照片（getLastPhoto）  
 - [x] 拍照后自动更新缩略图  
 - [x] 缩略图裁剪为正方形  
 - [x] EXIF 旋转方向修正  
-- [x] 点击缩略图导航至预览页  
-**完成时间：** 同步后版本
+- [x] 缩略图改用 ShapeableImageView，圆角 8dp（修复 B-09：原正方形缩略图改为圆角）  
+- [x] 点击缩略图暂时禁用（isClickable=false），待相册页面实现后恢复（修复 B-10：暂移除导航逻辑）  
+**完成时间：** 同步后版本 → Bug 修复 2026-05-30
 
 ---
 
@@ -144,8 +156,34 @@
 **状态：✅ 已完成（基础）**  
 - [x] CameraX 绑定 LifecycleOwner 自动管理  
 - [x] onDestroyView 释放 cameraExecutor  
+- [x] onDestroyView 停止录制计时器和点闪烁动画  
 - [ ] 相机被抢占后的错误提示  
 **说明：** CameraX 绑定生命周期自动处理大部分场景。
+
+---
+
+### F-15 视频录制
+**状态：✅ 已完成**  
+- [x] 拍照/视频模式切换 UI（底部模式选择器 tvModePhoto / tvModeVideo）  
+- [x] VideoCapture<Recorder> 绑定到 CameraX 用例  
+- [x] 开始/停止录制（CameraRepository.startVideoRecording / stopVideoRecording）  
+- [x] 录制计时显示（tvRecordTimer，HH:MM 格式，Handler 每秒更新）  
+- [x] 录制指示器（recordingIndicator：红点 recordingDot + 计时文本，点闪烁 ObjectAnimator）  
+- [x] 视频保存到外部存储（getExternalFilesDir("Videos")）  
+- [x] 录音权限检查（RECORD_AUDIO，缺少时提示并继续录制静音视频）  
+- [x] 录制中快门按钮变为停止图标（ic_stop_record），再次点击停止录制  
+- [x] 切换到视频模式时快门图标更新（ic_video_camera）  
+- [x] onDestroyView 中安全停止录制和资源释放  
+**完成时间：** 2026-05-30
+
+---
+
+### F-16 视频录制完成后缩略图更新
+**状态：✅ 已完成**  
+- [x] 录制完成（success=true）后使用 MediaMetadataRetriever 提取视频第一帧  
+- [x] 帧裁剪为正方形（取 min(width,height) 居中裁剪）并缩放到 200×200  
+- [x] 通过 updateLastVideoPreview() 在主线程更新底部 ivLastPhoto（带淡入动画）  
+**完成时间：** 2026-05-30
 
 ---
 
@@ -160,6 +198,10 @@
 | B-05 | Android 13+ 媒体权限未处理 | 中 | ✅ 已修复 |
 | B-06 | MainActivity 存在未使用的死代码 | 低 | ✅ 已清理 |
 | B-07 | PhotoFileManager.PICTURES_PATH 路径拼接错误（缺少 / 且基路径错误） | 高 | ✅ 已修复 |
+| B-08 | 点击实时预览无对焦框显示（触摸监听对象错误 + focusIndicator 定位方式错误） | 高 | ✅ 已修复 |
+| B-09 | 底部缩略图为正方形，外观较差 | 低 | ✅ 已修复（ShapeableImageView + 8dp 圆角） |
+| B-10 | 点击缩略图会退出相机界面（导航逻辑超前于相册实现） | 中 | ✅ 已修复（暂禁用点击，待 BL-01 完成后恢复） |
+| B-11 | RECORD_AUDIO 权限只检查未申请，导致无法在系统设置中手动开启 | 高 | ✅ 已修复（加入启动时权限请求列表，回调独立判断 CAMERA 启动条件） |
 
 ---
 
@@ -176,3 +218,19 @@
 | 2026-05-30 | 实现 F-11：网格线显示功能 ✅ |
 | 2026-05-30 | 修复 B-04/B-05：权限完善（F-01 完成）✅ |
 | 2026-05-30 | 修复 B-07：PhotoFileManager.PICTURES_PATH 路径拼接错误（改用 getExternalFilesDir 直接获取）✅ |
+| 2026-05-30 | 修复 B-08：对焦框不显示（触摸监听改为 previewContainer，focusIndicator 改为 FrameLayout 内 setX/setY 定位）✅ |
+| 2026-05-30 | 修复 B-09：缩略图圆角（ImageView 改为 ShapeableImageView + ThumbnailShapeAppearance 8dp 圆角）✅ |
+| 2026-05-30 | 修复 B-10：缩略图点击禁用（暂时设置 isClickable=false，待 BL-01 相册完成后恢复）✅ |
+| 2026-05-30 | 修复 B-11：RECORD_AUDIO 权限只检查未申请（加入 requiredPermissions，权限回调只以 CAMERA 作为启动条件）✅ |
+| 2026-05-30 | 实现 F-16：视频录制完成后底部缩略图显示视频第一帧（MediaMetadataRetriever + updateLastVideoPreview）✅ |
+| 2026-12-03 | 修复 P0-1：主题改为 `Theme.MaterialComponents.DayNight.NoActionBar`，补齐 Material 颜色 ✅ |
+| 2026-12-03 | 修复 P0-2：相机启动只以 CAMERA 为门槛，READ_MEDIA_IMAGES 不再阻塞 ✅ |
+| 2026-12-03 | 修复 P0-3：新增 `PhotoStorage` / `PhotoNaming`，照片写入 `DCIM/MyCamera`，统一命名 ✅ |
+| 2026-12-03 | 修复 P0-4：协程改 `viewLifecycleOwner.lifecycleScope`，移除裸 CoroutineScope，回调判空 ✅ |
+| 2026-12-03 | 修复 P0-5：拍照成功/失败只在真实回调后提示，增加 8 秒超时保护 ✅ |
+| 2026-12-03 | 修复 P0-6：视频目录统一 `Videos`，录制中禁止切摄像头/切模式 ✅ |
+| 2026-12-03 | 修复 P1：预览页 Glide + EXIF、缩略图点击、WindowInsets、OnBackPressedDispatcher、nav_graph tools:layout ✅ |
+| 2026-12-03 | 修复首次启动 `PreviewView.display == null` 导致的相机绑定 NPE；绑定异常改为抛出并提示 ✅ |
+| 2026-12-03 | 新增 `PhotoNamingTest`、`PhotoStorageInstrumentedTest`；删除无效 `navigation-safe-args-generator` 运行时依赖 ✅ |
+| 2026-12-03 | 修复对焦框 `<circle>` 不生效、主题 API 27 lint 错误、录像计时 Locale 警告，`lintDebug` 通过 ✅ |
+| 2026-12-03 | 真机验证：首页/权限/九宫格/CameraX 绑定/拍照超时提示通过；拍照端到端受车机黑帧限制未完成 ⚠️ |

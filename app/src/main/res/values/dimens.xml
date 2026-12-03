@@ -13,4 +13,7 @@
     <dimen name="corner_radius_small">4dp</dimen>
     <dimen name="corner_radius_medium">8dp</dimen>
     <dimen name="corner_radius_large">16dp</dimen>
+
+    <!-- 对焦框尺寸 -->
+    <dimen name="focus_indicator_size">60dp</dimen>
 </resources>

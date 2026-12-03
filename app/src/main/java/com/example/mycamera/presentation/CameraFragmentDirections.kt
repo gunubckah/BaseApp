@@ -6,7 +6,7 @@ import com.example.mycamera.R
 
 class CameraFragmentDirections private constructor() {
     companion object {
-        fun actionCameraFragmentToPreviewFragment(photoPath: String): NavDirections {
+        fun actionCameraFragmentToPreviewFragment(photoUri: String): NavDirections {
             return object : NavDirections {
                 override val actionId: Int
                     get() = R.id.action_mainFragment_to_previewFragment
@@ -14,7 +14,7 @@ class CameraFragmentDirections private constructor() {
                 override val arguments: Bundle
                     get() {
                         val bundle = Bundle()
-                        bundle.putString("photoPath", photoPath)
+                        bundle.putString("photoUri", photoUri)
                         return bundle
                     }
             }
