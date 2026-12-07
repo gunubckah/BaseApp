@@ -45,7 +45,7 @@
         android:id="@+id/top_controls"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:layout_marginTop="@dimen/spacing_large"
+        android:layout_marginTop="@dimen/spacing_small"
         android:orientation="horizontal"
         android:paddingHorizontal="@dimen/spacing_medium"
         app:layout_constraintTop_toTopOf="parent">

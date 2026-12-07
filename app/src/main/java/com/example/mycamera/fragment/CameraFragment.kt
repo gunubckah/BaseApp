@@ -28,6 +28,8 @@ import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AlertDialog
 import androidx.core.content.ContextCompat
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
 import androidx.fragment.app.Fragment
 import androidx.lifecycle.lifecycleScope
 import androidx.navigation.fragment.findNavController
@@ -130,6 +132,7 @@ class CameraFragment : Fragment() {
         super.onViewCreated(view, savedInstanceState)
 
         cameraRepository = CameraRepository(requireContext())
+        applyTopControlsInsets()
 
         if (hasCameraPermission()) {
             // 等 PreviewView attach 后再启动，确保能拿到正确的 display 旋转信息
@@ -144,6 +147,31 @@ class CameraFragment : Fragment() {
         setupClickListeners()
         setupTouchListener()
         loadLastImage()
+    }
+
+    /**
+     * 顶部控制栏避开状态栏/刘海。
+     *
+     * 布局里只保留 8dp 的视觉间距，状态栏高度通过 WindowInsets 动态叠加，
+     * 避免固定 margin 在状态栏更高的机型上继续重合。
+     */
+    private fun applyTopControlsInsets() {
+        val topControls = binding.topControls
+        val basePaddingTop = topControls.paddingTop
+        ViewCompat.setOnApplyWindowInsetsListener(topControls) { view, insets ->
+            val safeTop = insets.getInsets(
+                WindowInsetsCompat.Type.systemBars() or
+                    WindowInsetsCompat.Type.displayCutout()
+            ).top
+            view.setPadding(
+                view.paddingLeft,
+                basePaddingTop + safeTop,
+                view.paddingRight,
+                view.paddingBottom
+            )
+            insets
+        }
+        ViewCompat.requestApplyInsets(topControls)
     }
 
     // 只以相机权限作为启动门槛；媒体/存储权限不应阻塞相机

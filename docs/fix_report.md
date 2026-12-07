@@ -535,3 +535,38 @@ contentResolver.query(
 - 车机 `E04_E245-A2` 仍离线，且此前存在摄像头黑帧，无法在原始问题设备上复测；本轮验证环境为 Android 16 模拟器，与车机 Android 11 存在版本差异。
 - MediaStore 失败清理按 `DISPLAY_NAME` 匹配；同一秒内连续拍照时，MediaStore 可能给后一张自动加后缀，极端失败场景下清理可能匹配不到实际失败行。后续可改为在 `onError` 中按插入时间窗口 + `_size=0` 辅助定位，或升级 CameraX 后使用更明确的错误信息。
 - 拍照 8 秒超时路径仍不会主动清理 CameraX 可能已插入的 pending/空行；该问题在 2026-12-03 报告中已记录，尚未处理。
+
+---
+
+## 十、2026-12-07 追加：相机顶部控件避开状态栏
+
+### 1. 现象
+
+相机页左上角闪光灯、右上角切换摄像头图标距离屏幕顶部过近，在状态栏较高的机型上与状态栏图标/区域发生小部分重合。
+
+### 2. 原因
+
+`fragment_camera.xml` 的 `top_controls` 只使用固定 `layout_marginTop=24dp`。这个值恰好接近部分设备的状态栏高度，状态栏更高时按钮就会压到状态栏区域；固定 margin 无法适配不同状态栏高度和刘海屏。
+
+### 3. 修改
+
+- `fragment_camera.xml`：`top_controls` 的基础间距改为 `spacing_small`（8dp），只保留视觉呼吸空间。
+- `CameraFragment.kt`：新增 `applyTopControlsInsets()`，通过 `ViewCompat.setOnApplyWindowInsetsListener` 读取 `systemBars + displayCutout` 的顶部 inset，并叠加到 `top_controls` 的 `paddingTop`：
+  - 普通状态栏：8dp 基础间距 + 状态栏高度；
+  - 刘海/挖孔屏：8dp + 刘海安全区；
+  - 状态栏隐藏时：只保留 8dp，不会留下多余空白。
+- 使用 `basePaddingTop + safeTop` 的方式，避免 inset 多次回调导致 padding 累加。
+
+### 4. 验证
+
+- `:app:assembleDebug`：BUILD SUCCESSFUL。
+- Pixel_4 AVD / Android 16 / 1080×2280 实测：
+  - 修改前 `top_controls` 按钮 bounds 顶部为 `66px`，与状态栏底部基本齐平；
+  - 修改后按钮 bounds 顶部为 `88px`，状态栏底部约 `66px`，留出约 `22px`（8dp）间隙；
+  - 截图确认闪光灯、切换摄像头图标完整位于状态栏下方，预览画面正常。
+
+### 5. 改动文件
+
+- `app/src/main/res/layout/fragment_camera.xml`
+- `app/src/main/java/com/example/mycamera/fragment/CameraFragment.kt`
+- `docs/fix_report.md`
