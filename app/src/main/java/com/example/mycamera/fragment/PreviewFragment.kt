@@ -7,6 +7,7 @@ import android.view.View
 import android.view.ViewGroup
 import android.widget.Toast
 import androidx.appcompat.app.AlertDialog
+import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
@@ -54,9 +55,34 @@ class PreviewFragment : Fragment() {
             return
         }
 
+        applyTopBarInsets()
         setupToolbar()
         loadImage()
         setupButtons()
+    }
+
+    /**
+     * 预览页顶部工具栏避开状态栏/刘海。
+     *
+     * Android 15+ 强制沉浸式布局时，CoordinatorLayout 内容会绘制到状态栏下方；
+     * 这里把系统栏顶部 inset 叠加为 AppBarLayout 的 paddingTop，避免返回按钮和标题被状态栏压住。
+     */
+    private fun applyTopBarInsets() {
+        val appBar = binding.appBarLayout
+        val basePaddingTop = appBar.paddingTop
+        ViewCompat.setOnApplyWindowInsetsListener(appBar) { view, insets ->
+            val safeTop = insets.getInsets(
+                WindowInsetsCompat.Type.systemBars() or
+                    WindowInsetsCompat.Type.displayCutout()
+            ).top
+            view.setPadding(
+                view.paddingLeft,
+                basePaddingTop + safeTop,
+                view.paddingRight,
+                view.paddingBottom
+            )
+            insets
+        }
     }
 
     private fun setupToolbar() {

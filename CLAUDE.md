@@ -275,7 +275,7 @@ BaseApp/
 - **权限**：`CAMERA` 是硬门槛；`RECORD_AUDIO` 可选；媒体/存储权限不要阻塞相机启动。
 - **资源**：新增文案放 `strings.xml`；尺寸放 `dimens.xml`；圆角缩略图复用 `ThumbnailShapeAppearance`。
 - **主题**：Material 控件必须在 `Theme.MaterialComponents.*` 下使用。
-- **系统栏避让**：相机顶部控件不要只靠固定 margin；`CameraFragment.applyTopControlsInsets()` 用 `WindowInsets` 叠加状态栏/刘海安全区，新增顶部悬浮控件时复用该思路。
+- **系统栏避让**：相机顶部控件不要只靠固定 margin；`CameraFragment.applyTopControlsInsets()` 用 `WindowInsets` 叠加状态栏/刘海安全区。预览页 `AppBarLayout` 同样用 `PreviewFragment.applyTopBarInsets()`，新增顶部悬浮控件时复用该思路。
 - **日志**：优先 `LogUtil`；`CameraRepository` 仍保留部分 `android.util.Log`，新代码尽量统一。
 - **构建**：任何命令行构建先设 `JAVA_HOME` 到 JBR。
 

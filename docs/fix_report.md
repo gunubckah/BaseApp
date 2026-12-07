@@ -1,6 +1,6 @@
 # BaseApp / MyCamera 修复报告
 
-> 修复日期：2026-12-03（初版）；2026-12-07 追加“拍照保存失败”修复  
+> 修复日期：2026-12-03（初版）；2026-12-07 追加“拍照保存失败”、最新媒体缩略图及预览页顶部避让修复  
 > 分支：`master`（基线提交 `8a65f53`，2026-05-30）  
 > 工程：`D:\study\program\GitHub\BaseApp`  
 > 包名：`com.example.mycamera`  
@@ -623,3 +623,40 @@ contentResolver.query(
 - `docs/fix_report.md`
 - `CLAUDE.md`
 - `docs/impl_progress.md`
+
+## 十二、2026-12-07 追加：照片预览页顶部工具栏避开状态栏
+
+### 1. 现象
+
+从相机页点击左下角缩略图进入“照片预览”后，左上角返回按钮和“照片预览”标题距离屏幕顶部过近，与状态栏图标区域重合，部分机型上会被状态栏遮挡。
+
+### 2. 原因
+
+`fragment_preview.xml` 使用 `AppBarLayout + MaterialToolbar` 作为顶部栏，但没有处理系统栏 inset。
+
+在 Android 15+（targetSdk 36）强制沉浸式布局下，`CoordinatorLayout` 内容会绘制到状态栏下方；`AppBarLayout` 默认从 `y=0` 开始，`MaterialToolbar` 也因此顶到状态栏区域。相机页此前已通过 `WindowInsets` 给 `top_controls` 加顶部间距，但预览页没有同步处理。
+
+### 3. 修复
+
+在 `PreviewFragment` 中新增 `applyTopBarInsets()`：
+
+- 通过 `ViewCompat.setOnApplyWindowInsetsListener` 监听 `appBarLayout`；
+- 读取 `WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout()` 的顶部 inset；
+- 使用 `basePaddingTop + safeTop` 设置 `AppBarLayout` 的 `paddingTop`；
+- 在 `onViewCreated()` 中、加载图片前调用。
+
+这样工具栏整体下移到状态栏下方，而不是只移动标题文字；返回按钮和标题仍保持在同一水平线上。
+
+### 4. 验证
+
+- `:app:assembleDebug`、`:app:testDebugUnitTest`、`:app:compileDebugAndroidTestKotlin`：BUILD SUCCESSFUL。
+- Pixel_4 AVD / Android 16（1080×2280）：
+  - 进入照片预览页，`appBarLayout` bounds 为 `[0,66][1080,220]`，工具栏从状态栏底部（约 `66px`）开始；
+  - 返回按钮 bounds 为 `[0,66][154,220]`，标题“照片预览” bounds 为 `[198,103][421,183]`，均完整位于状态栏下方；
+  - 截图确认返回按钮、标题与状态栏不再重合。
+
+### 5. 改动文件
+
+- `app/src/main/java/com/example/mycamera/fragment/PreviewFragment.kt`
+- `docs/fix_report.md`
+- `CLAUDE.md`
