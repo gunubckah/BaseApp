@@ -30,14 +30,15 @@ object PhotoStorage {
     private const val MIME_JPEG = "image/jpeg"
 
     data class Target(
-        val uri: Uri,
         val file: File?,
         val useMediaStore: Boolean,
-        val publicFile: Boolean
+        val publicFile: Boolean,
+        val contentValues: ContentValues?,
+        val displayName: String
     ) {
-        /** 对上层暴露的引用：MediaStore 为 content://，文件为绝对路径 */
-        val reference: String
-            get() = if (useMediaStore) uri.toString() else requireNotNull(file).absolutePath
+        /** 仅用于日志/文件模式；MediaStore 的真正 URI 在拍照成功后由 CameraX 返回 */
+        val description: String
+            get() = file?.absolutePath ?: "MediaStore DCIM/$ALBUM_NAME/$displayName"
     }
 
     fun createTarget(context: Context): Target {
@@ -53,11 +54,15 @@ object PhotoStorage {
                 )
                 put(MediaStore.Images.Media.IS_PENDING, 1)
             }
-            val uri = context.contentResolver.insert(
-                MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
-                values
-            ) ?: throw IOException("无法在系统相册中创建照片")
-            return Target(uri = uri, file = null, useMediaStore = true, publicFile = false)
+            // 注意：这里只准备集合 URI + 元数据，由 CameraX 负责 insert 新行。
+            // 不能先 insert 出单张图片 URI 再传给 CameraX，否则会被当成集合 URI 使用。
+            return Target(
+                file = null,
+                useMediaStore = true,
+                publicFile = false,
+                contentValues = values,
+                displayName = fileName
+            )
         }
 
         val publicWritable = canWritePublicStorage(context)
@@ -67,19 +72,22 @@ object PhotoStorage {
         }
         val file = File(dir, fileName)
         return Target(
-            uri = Uri.fromFile(file),
             file = file,
             useMediaStore = false,
-            publicFile = publicWritable
+            publicFile = publicWritable,
+            contentValues = null,
+            displayName = fileName
         )
     }
 
-    fun markSaved(context: Context, target: Target) {
+    fun markSaved(context: Context, target: Target, savedUri: Uri?) {
         if (target.useMediaStore) {
-            val values = ContentValues().apply {
-                put(MediaStore.Images.Media.IS_PENDING, 0)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && savedUri != null) {
+                val values = ContentValues().apply {
+                    put(MediaStore.Images.Media.IS_PENDING, 0)
+                }
+                runCatching { context.contentResolver.update(savedUri, values, null, null) }
             }
-            context.contentResolver.update(target.uri, values, null, null)
         } else if (target.publicFile) {
             target.file?.let { file ->
                 MediaScannerConnection.scanFile(
@@ -94,7 +102,23 @@ object PhotoStorage {
 
     fun discard(context: Context, target: Target) {
         if (target.useMediaStore) {
-            runCatching { context.contentResolver.delete(target.uri, null, null) }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                // 失败时按文件名清理 CameraX 可能已插入的 pending 行
+                val selection =
+                    "${MediaStore.Images.Media.DISPLAY_NAME} = ? AND " +
+                        "${MediaStore.Images.Media.RELATIVE_PATH} LIKE ?"
+                val args = arrayOf(
+                    target.displayName,
+                    "${Environment.DIRECTORY_DCIM}/$ALBUM_NAME%"
+                )
+                runCatching {
+                    context.contentResolver.delete(
+                        MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
+                        selection,
+                        args
+                    )
+                }
+            }
         } else {
             target.file?.delete()
         }

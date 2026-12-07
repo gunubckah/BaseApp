@@ -1,8 +1,8 @@
 # CLAUDE.md — BaseApp / MyCamera 项目工作手册
 
-> 更新日期：2026-12-03
+> 更新日期：2026-12-07
 > 代码基线：`master` 分支，最新提交 `8a65f53`（2026-05-30），工作区包含未提交的相机修复与视频录制改动
-> 本次状态：P0 问题已修复；`assembleDebug`、`testDebugUnitTest` 通过；照片存储设备测试通过；拍照端到端受车机摄像头黑帧限制未完成
+> 本次状态：P0 问题已修复；`assembleDebug`、`testDebugUnitTest` 通过；照片存储设备测试通过；2026-12-07 修复“拍照保存失败”，并在 Android 16 模拟器完成拍照 → MediaStore → 缩略图 → 预览页端到端验证；车机端仍受摄像头黑帧限制
 > 文档原则：**以代码为准**。`docs/` 下旧进度文档存在历史偏差，冲突时看本文与源码。
 
 ---
@@ -62,7 +62,7 @@ BaseApp/
 ├── ReadMe.md                     # 产品/功能/UI 说明（偏需求，不是实现现状）
 ├── 进度描述.md                    # 个人随手记录（2026-04-08），信息很少
 ├── docs/
-│   ├── fix_report.md             # ★ 2026-12-03 相机修复报告（问题、改法、验证、风险）
+│   ├── fix_report.md             # ★ 相机修复报告（含 2026-12-07 保存失败根因与验证）
 │   ├── impl_progress.md          # 功能清单与 Bug 记录（含 2026-05-30 历史条目）
 │   ├── backlog.md                # BL-01~BL-08 未实现功能与预研
 │   ├── requirements.md           # 需求基线
@@ -131,10 +131,10 @@ BaseApp/
 
 1. `isCapturing` 防重复点击，禁用快门，启动 8 秒超时。
 2. `CameraRepository.takePhoto()` → `PhotoStorage.createTarget()`。
-3. API 29+：MediaStore 插入 `DCIM/MyCamera`，`IS_PENDING=1`。
+3. API 29+：只准备集合 URI + `ContentValues`（`DCIM/MyCamera`、`IS_PENDING=1`），由 CameraX 向 `MediaStore.Images.Media.EXTERNAL_CONTENT_URI` 插入新行；**不要把单张图片 URI 传给 `OutputFileOptions.Builder` 的第二个参数**。
 4. API 24–28：有写权限写公共 `DCIM/MyCamera`；无权限降级私有 `Pictures`。
-5. `ImageCapture.takePicture()`。
-6. `onImageSaved` → `PhotoStorage.markSaved()` → `TackPhotoCallback.onSuccess(reference)`。
+5. `ImageCapture.takePicture()` 使用集合 URI（MediaStore）或目标文件（文件模式）。
+6. `onImageSaved` → 从 `outputFileResults.savedUri` 取真实 URI → `PhotoStorage.markSaved()` → `TackPhotoCallback.onSuccess(reference)`。
 7. 成功回调中才播放快门动画、Toast、Glide 更新缩略图。
 8. `onError` → `PhotoStorage.discard()` → `onFailed()`。
 9. 超时 → 恢复按钮，提示“拍照超时，请重试”。
@@ -199,9 +199,9 @@ BaseApp/
 
 ### 5.2 部分实现 / 有偏差
 
-- **拍照端到端未验证**：代码链路已就绪，但测试车机摄像头黑帧，`takePictureInternal` 后无 `onImageSaved`。
+- **拍照端到端**：2026-12-07 已在 Pixel_4 AVD / Android 16 上验证通过（MediaStore `DCIM/MyCamera`，201,577 字节，缩略图与预览页正常）；原测试车机 `E04_E245-A2` 仍因摄像头黑帧无法完成。
 - **视频存储**：仍在应用私有 `Videos`，未进系统相册；视频缩略图可显示，但点击只提示开发中。
-- **预览页运行时**：代码与构建通过，设备离线后未完成真机点击验证。
+- **预览页运行时**：已在模拟器完成点击缩略图验证；车机端仍未验证。
 - **EXIF**：依赖 Glide 显示方向；拍照没有主动写时间/GPS/设备信息。
 - **预览比例**：未实现 16:9 / 4:3 / 1:1 切换，仍是 `FILL_CENTER`。
 - **全屏沉浸**：预览页已用 WindowInsets；相机页仍没有隐藏系统栏。
@@ -244,11 +244,12 @@ BaseApp/
 15. 对焦框 drawable 使用 VectorDrawable 不支持的 `<circle>`，圆环实际不显示；改为圆弧 `path`，同时修复 lint `MissingPrefix`。
 16. `windowLightNavigationBar` 的 API 27 lint 错误；基础主题拆到 `Base.Theme.MyCamera`，API 27+ 在 `values-v27/themes.xml` 中覆盖。
 17. 录像计时 `String.format` 默认 Locale 警告；改为 `Locale.US`。
+18. **2026-12-07 拍照保存失败**：原先把单张图片 URI 当作 CameraX `OutputFileOptions.Builder` 的集合 URI，CameraX `insert` 失败；改为传 `MediaStore.Images.Media.EXTERNAL_CONTENT_URI` + `ContentValues`，并从 `savedUri` 读取真实 URI。
 
 ### 6.2 仍需关注
 
 1. **车机摄像头黑帧**：`ImageCapture.takePicture` 停在 `takePictureInternal`，无回调；拍照验证需换设备。
-2. **pending 行残留**：拍照超时后 `PhotoStorage` 创建的 MediaStore pending 行不会删除；`discard` 只在 `onError` 调用。
+2. **失败/超时清理不精确**：CameraX 内部 `insert` 后即使写入失败也会把 `IS_PENDING` 置 0，`PhotoStorage.discard` 只能按 `DISPLAY_NAME` + `RELATIVE_PATH` 删除，同秒连拍极端情况下可能匹配不到实际失败行；拍照 8 秒超时路径也不会主动清理 CameraX 可能已插入的空行。
 3. **预览页/录像未做最终真机验收**：设备已离线。
 4. **API 24–28 同秒连拍同名覆盖**：文件模式直接 `File(dir, name)`；MediaStore 会自动重命名。
 5. **CameraX 1.4.0-alpha04**：alpha 版本，建议升级稳定版并回归。
@@ -278,9 +279,9 @@ BaseApp/
 
 ## 8. 建议的下一步
 
-**第一优先：完成真机验收**
+**第一优先：完成车机验收**
 
-1. 换一台摄像头正常的 Android 设备，验证拍照 → 系统相册 → 缩略图 → 预览 → 分享 → 删除全链路。
+1. 车机恢复在线后复测拍照 → 系统相册 → 缩略图 → 预览 → 分享 → 删除；模拟器已验证的链路不能替代车机 Camera HAL 验证。
 2. 在同一设备验证录像开始/停止、计时、缩略图、保存路径。
 3. 验证录制中切摄像头/切模式被拦截。
 
@@ -308,7 +309,7 @@ BaseApp/
 
 | 文件 | 内容 | 可信度 |
 |------|------|--------|
-| `CLAUDE.md` | 本手册，2026-12-03 修复后现状 | ★★★★★ 最新 |
+| `CLAUDE.md` | 本手册，2026-12-07 修复后现状 | ★★★★★ 最新 |
 | `docs/fix_report.md` | 本次修复清单、改法、验证、风险 | ★★★★★ 最新 |
 | `docs/impl_progress.md` | F-01~F-16 功能清单、B-01~B-11 Bug 记录 | ★★★☆ 历史较全，但“已完成”需对照代码 |
 | `docs/backlog.md` | BL-01~BL-08 未实现功能与预研 | ★★★★ 规划参考 |
@@ -327,8 +328,10 @@ BaseApp/
 - 构建：`JAVA_HOME` 指向 JBR 后 `:app:assembleDebug` **BUILD SUCCESSFUL**。
 - 单元测试：`:app:testDebugUnitTest` **BUILD SUCCESSFUL**；`PhotoNamingTest` 2 个用例通过。
 - Lint：`:app:lintDebug` 修复 4 个 error 后 **BUILD SUCCESSFUL**，剩余 warning 主要是依赖版本、未使用权限等。
-- 设备测试：设备在线时 `:app:connectedDebugAndroidTest` 运行 2 个测试并全部通过（模板仪器测试 + `PhotoStorageInstrumentedTest`）。
-- 真机冒烟：安装启动、权限弹窗、Material 首页、九宫格切换、CameraX 绑定、拍照超时提示均已验证。
-- 未完成：拍照端到端（车机摄像头黑帧）、预览页点击、录像端到端（设备离线）。
-- 设备：`E04_E245-A2`，Android 11 / API 30，2560×1600，应用运行在 user 10。
+- 设备测试：2026-12-07 在 Pixel_4 AVD（Android 16 / API 36）运行 `:app:connectedDebugAndroidTest`，Starting 2 tests / Finished 2 tests，全部通过。
+- 模拟器端到端：安装启动、默认后摄预览、点击快门、Toast“照片已保存”、MediaStore 行 `DCIM/MyCamera/2026-12-07_08-25-00.jpg`（`is_pending=0`，201,577 字节）、缩略图、点击进入预览页均正常。
+- 车机冒烟（历史）：安装启动、权限弹窗、Material 首页、九宫格切换、CameraX 绑定、拍照超时提示均已验证；摄像头黑帧导致拍照端到端未完成。
+- 未完成：车机拍照/预览/录像复测（设备离线）；视频播放页仍未实现。
+- 车机设备：`E04_E245-A2`，Android 11 / API 30，2560×1600，应用运行在 user 10。
+- 模拟器：`Pixel_4`，Android 16 / API 36，1080×2280。
 - Git：工作区有未提交改动；`docs/backlog.md` 与 3 个新 drawable 为修复前已有未提交内容。

@@ -1,9 +1,9 @@
 package com.example.mycamera.data
 
 import android.Manifest
-import android.content.ContentValues
 import android.content.Context
 import android.content.pm.PackageManager
+import android.provider.MediaStore
 import android.util.Log
 import android.view.Surface
 import androidx.camera.core.Camera
@@ -113,27 +113,39 @@ class CameraRepository(private val context: Context) {
         val outputOptions = if (target.useMediaStore) {
             ImageCapture.OutputFileOptions.Builder(
                 context.contentResolver,
-                target.uri,
-                ContentValues()
+                MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
+                requireNotNull(target.contentValues)
             ).build()
         } else {
             ImageCapture.OutputFileOptions.Builder(requireNotNull(target.file)).build()
         }
 
-        LogUtil.d(TAG, "开始拍照: ${target.reference}")
+        LogUtil.d(TAG, "开始拍照: ${target.description}")
         capture.takePicture(
             outputOptions,
             ContextCompat.getMainExecutor(context),
             object : ImageCapture.OnImageSavedCallback {
                 override fun onImageSaved(outputFileResults: ImageCapture.OutputFileResults) {
-                    PhotoStorage.markSaved(context, target)
-                    Log.d(TAG, "照片保存成功: ${target.reference}")
-                    callback.onSuccess(target.reference)
+                    val savedUri = outputFileResults.savedUri
+                    if (target.useMediaStore && savedUri == null) {
+                        Log.e(TAG, "拍照成功但 CameraX 未返回 MediaStore URI")
+                        PhotoStorage.discard(context, target)
+                        callback.onFailed()
+                        return
+                    }
+                    PhotoStorage.markSaved(context, target, savedUri)
+                    val reference = if (target.useMediaStore) {
+                        requireNotNull(savedUri).toString()
+                    } else {
+                        requireNotNull(target.file).absolutePath
+                    }
+                    Log.d(TAG, "照片保存成功: $reference")
+                    callback.onSuccess(reference)
                 }
 
                 override fun onError(exception: ImageCaptureException) {
                     PhotoStorage.discard(context, target)
-                    Log.e(TAG, "拍照失败", exception)
+                    Log.e(TAG, "拍照失败: ${exception.message}", exception)
                     callback.onFailed()
                 }
             }

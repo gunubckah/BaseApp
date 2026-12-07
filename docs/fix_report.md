@@ -1,10 +1,10 @@
 # BaseApp / MyCamera 修复报告
 
-> 修复日期：2026-12-03  
+> 修复日期：2026-12-03（初版）；2026-12-07 追加“拍照保存失败”修复  
 > 分支：`master`（基线提交 `8a65f53`，2026-05-30）  
 > 工程：`D:\study\program\GitHub\BaseApp`  
 > 包名：`com.example.mycamera`  
-> 结论：P0 级 6 项问题已全部处理，P1 级 9 项中 5 项修复、3 项部分改善、1 项保留；`assembleDebug`、`testDebugUnitTest`、`lintDebug` 通过；照片存储链路已通过设备端 instrumentation 测试。受车机摄像头黑帧限制，拍照端到端流程未能完成真机验证。
+> 结论：P0 级 6 项问题已全部处理，P1 级 9 项中 5 项修复、3 项部分改善、1 项保留；`assembleDebug`、`testDebugUnitTest`、`lintDebug` 通过；照片存储链路已通过设备端 instrumentation 测试。2026-12-07 进一步修复“点击拍照后提示保存失败”，并在 Android 16 模拟器上完成拍照 → MediaStore 落盘 → 缩略图 → 预览页的端到端验证，详见第九节。车机端仍受摄像头黑帧限制，未完成真机复测。
 
 ---
 
@@ -109,7 +109,7 @@
 **修改**：
 
 - 新增 `data/PhotoStorage.kt`，统一创建、发布、查询、删除、分享：
-  - API 29+：`MediaStore.Images` 插入 `DCIM/MyCamera`，`IS_PENDING=1`；保存成功后置 `0`。
+  - API 29+：只准备 `MediaStore.Images.Media.EXTERNAL_CONTENT_URI` 集合 URI 与 `DISPLAY_NAME`、`MIME_TYPE`、`RELATIVE_PATH=DCIM/MyCamera`、`IS_PENDING=1` 等 `ContentValues`，由 CameraX 负责 `insert` 新行；保存成功后由 CameraX 将 `IS_PENDING` 置 `0`，`PhotoStorage.markSaved()` 再幂等更新一次。
   - API 24–28：有 `WRITE_EXTERNAL_STORAGE` 时写公共 `DCIM/MyCamera`，并用 `MediaScannerConnection.scanFile` 通知相册；无权限时降级到应用私有 `Pictures`。
 - 新增 `utils/PhotoNaming.kt`，统一命名：
   - 照片：`yyyy-MM-dd_HH-mm-ss.jpg`
@@ -117,8 +117,8 @@
 - `TackPhotoCallback` 回调参数由文件路径改为 `reference: String`，支持 `content://` 与绝对路径。
 - `CameraRepository.takePhoto()`：
   - 通过 `PhotoStorage.createTarget()` 创建输出目标。
-  - MediaStore 目标使用 `ImageCapture.OutputFileOptions.Builder(contentResolver, uri, ContentValues())`。
-  - 仅 `onImageSaved` 调用 `markSaved` 并回调成功；`onError` 调用 `discard` 后回调失败。
+  - MediaStore 目标使用 `ImageCapture.OutputFileOptions.Builder(contentResolver, MediaStore.Images.Media.EXTERNAL_CONTENT_URI, contentValues)`；第二个参数必须是**集合 URI**，不能是单张图片 URI。
+  - 仅 `onImageSaved` 读取 `outputFileResults.savedUri`，调用 `markSaved` 并回调成功；`onError` 调用 `discard` 后回调失败。
 - `PreviewFragment` 的加载、分享、删除全部走 `PhotoStorage`。
 - `file_paths.xml` 增加公共相册路径：
   - `<external-path name="my_dcim" path="DCIM/MyCamera/" />`
@@ -265,8 +265,9 @@
 | 九宫格切换 | 真机点击模式按钮 | ✅ 显示/隐藏正常 |
 | CameraX 绑定 | logcat | ✅ 用例 ATTACHED，`CameraDevice.onOpened()` |
 | 拍照超时保护 | 真机点击快门 | ✅ 8 秒后提示“拍照超时，请重试” |
-| 拍照端到端 | 真机点击快门 | ⚠️ 未完成：摄像头黑帧，`takePictureInternal` 后无回调 |
-| 预览页运行时 | 真机点击缩略图 | ⚠️ 未完成：设备离线 |
+| 拍照端到端（车机） | 真机点击快门 | ⚠️ 未完成：摄像头黑帧，`takePictureInternal` 后无回调 |
+| 拍照端到端（模拟器） | Pixel_4 AVD / Android 16，点击快门 | ✅ 保存成功，MediaStore `DCIM/MyCamera` 有 201,577 字节照片 |
+| 预览页运行时 | 模拟器点击缩略图 | ✅ 进入“照片预览”，Glide 大图正常显示 |
 | 录像端到端 | 真机录像 | ⚠️ 未完成：设备摄像头黑帧/离线 |
 
 **设备信息**：车型设备 `E04_E245-A2`，Android 11（API 30），物理分辨率 2560×1600，应用运行在 user 10。设备后来 USB 断开，`adb devices` 无在线设备，因此 UI 冒烟验证与预览页验证未能继续。
@@ -412,3 +413,125 @@ adb install -r app\build\outputs\apk\debug\app-debug.apk
 - `docs/impl_progress.md`
 
 > 提交状态：以上改动均未提交，当前工作区可直接 review。`docs/backlog.md` 与 3 个新 drawable 为修复前已有的未提交内容，本报告未将其计入本次修复范围。
+
+---
+
+## 九、2026-12-07 追加：点击拍照提示“保存失败”
+
+### 1. 现象
+
+点击快门后，界面没有出现“照片已保存”，而是提示“保存失败”；日志中 `CameraRepository` 进入 `onError`，MediaStore 没有出现可用的新照片。
+
+### 2. 根因
+
+`CameraRepository.takePhoto()` 原先把 `PhotoStorage.createTarget()` 预插入得到的**单张图片 URI**（形如 `content://media/external/images/media/<id>`）传给了 CameraX：
+
+```kotlin
+ImageCapture.OutputFileOptions.Builder(
+    context.contentResolver,
+    target.uri,          // 错误：单张图片 URI
+    ContentValues()
+)
+```
+
+CameraX 1.4.0-alpha04 的这个重载，第二个参数语义是 `saveCollection`，要求传**集合 URI**。其内部 `JpegBytes2Disk.copyFileToMediaStore()` 执行的是：
+
+```java
+uri = contentResolver.insert(options.getSaveCollection(), values);
+```
+
+把单张图片 URI 当成集合 URI 再 `insert`，MediaProvider 插入失败，CameraX 抛出 `ImageCaptureException`，最终回调 `onError`，Fragment 显示 `photo_save_failed`。
+
+同时，旧的预插入行在失败后可能残留为不可见的 pending 空记录。
+
+### 3. 修复
+
+- `PhotoStorage.createTarget()`：API 29+ 不再预插入 MediaStore 行，只返回集合 URI 所需的 `ContentValues`（`DISPLAY_NAME`、`MIME_TYPE`、`RELATIVE_PATH=DCIM/MyCamera`、`IS_PENDING=1`）。
+- `CameraRepository.takePhoto()`：改为向集合 URI 插入，由 CameraX 创建新行：
+
+```kotlin
+ImageCapture.OutputFileOptions.Builder(
+    context.contentResolver,
+    MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
+    requireNotNull(target.contentValues)
+).build()
+```
+
+- `onImageSaved`：从 `outputFileResults.savedUri` 读取 CameraX 真正写入的 URI；MediaStore 分支若为 `null` 则清理并回调失败，否则以该 `content://` URI 作为照片引用。
+- `PhotoStorage.markSaved(context, target, savedUri)`：接收 CameraX 返回的 URI，API 29+ 再置一次 `IS_PENDING=0`（幂等保护）；API 24–28 公共文件仍走 `MediaScannerConnection.scanFile`。
+- `PhotoStorage.discard()`：MediaStore 分支不再依赖预插入 URI，失败时按 `DISPLAY_NAME` + `RELATIVE_PATH LIKE 'DCIM/MyCamera%'` 清理 CameraX 可能已插入的失败行。
+- `PhotoStorageInstrumentedTest`：同步改为模拟 CameraX 的行为——向集合 URI 插入 `target.contentValues`，写入字节、发布、查询、分享、删除。
+
+### 4. 照片实际存储位置
+
+| 系统版本 / 条件 | 写入方式 | 实际位置 | 应用内引用 | 系统相册 |
+|---|---|---|---|---|
+| API 29+ | MediaStore `Images.Media.EXTERNAL_CONTENT_URI`，`RELATIVE_PATH=DCIM/MyCamera` | `/storage/emulated/0/DCIM/MyCamera/yyyy-MM-dd_HH-mm-ss.jpg`（即 `/sdcard/DCIM/MyCamera/...`） | `content://media/external/images/media/<id>` | 可见 |
+| API 24–28，有 `WRITE_EXTERNAL_STORAGE` | 直接写公共目录 + `MediaScannerConnection.scanFile` | `/storage/emulated/0/DCIM/MyCamera/yyyy-MM-dd_HH-mm-ss.jpg` | 文件绝对路径 | 可见 |
+| API 24–28，无写权限 | 降级写应用私有目录 | `Android/data/com.example.mycamera/files/Pictures/yyyy-MM-dd_HH-mm-ss.jpg` | 文件绝对路径 | 不可见，分享走 FileProvider |
+
+视频仍写入 `Android/data/com.example.mycamera/files/Videos/VID_yyyy-MM-dd_HH-mm-ss.mp4`，暂未进系统相册。
+
+### 5. 后续相册开发如何读取
+
+API 29+ 直接查 MediaStore，不要依赖固定文件路径：
+
+```kotlin
+val projection = arrayOf(
+    MediaStore.Images.Media._ID,
+    MediaStore.Images.Media.DISPLAY_NAME,
+    MediaStore.Images.Media.DATE_ADDED
+)
+val selection =
+    "${MediaStore.Images.Media.RELATIVE_PATH} LIKE ? AND " +
+        "${MediaStore.Images.Media.IS_PENDING} = 0"
+val args = arrayOf("DCIM/MyCamera%")
+
+contentResolver.query(
+    MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
+    projection,
+    selection,
+    args,
+    "${MediaStore.Images.Media.DATE_ADDED} DESC, ${MediaStore.Images.Media._ID} DESC"
+)?.use { cursor ->
+    while (cursor.moveToNext()) {
+        val id = cursor.getLong(cursor.getColumnIndexOrThrow(MediaStore.Images.Media._ID))
+        val uri = ContentUris.withAppendedId(
+            MediaStore.Images.Media.EXTERNAL_CONTENT_URI, id
+        )
+        // 交给 Glide / 预览页 / 分享
+    }
+}
+```
+
+现有 `PhotoStorage.latest()` 已按同样条件查询最近一张，可直接作为相册列表查询的模板；建议后续在 `PhotoStorage` 增加 `list()`，返回 `List<PhotoItem>`（`uri`、`displayName`、`dateAdded`），相册页只负责 RecyclerView 与点击跳转。API 24–28 的私有降级目录需要同时扫描 `Pictures` 目录，避免漏掉无存储权限时拍的照片。
+
+### 6. 验证结果（2026-12-07）
+
+| 验证项 | 命令 / 方式 | 结果 |
+|---|---|---|
+| Debug 构建 | `:app:assembleDebug` | ✅ BUILD SUCCESSFUL |
+| 单元测试 | `:app:testDebugUnitTest` | ✅ BUILD SUCCESSFUL |
+| 仪器测试编译 | `:app:compileDebugAndroidTestKotlin` | ✅ BUILD SUCCESSFUL |
+| 仪器测试运行 | `:app:connectedDebugAndroidTest`（Pixel_4 AVD，Android 16 / API 36） | ✅ Starting 2 tests / Finished 2 tests，全部通过 |
+| 应用安装启动 | `adb install -r app-debug.apk` + 启动 | ✅ 相机预览正常（模拟器虚拟场景） |
+| 拍照端到端 | 点击快门 | ✅ 日志 `照片保存成功: content://media/external/images/media/36`，Toast“照片已保存” |
+| MediaStore 记录 | `content query` | ✅ `_display_name=2026-12-07_08-25-00.jpg`，`relative_path=DCIM/MyCamera/`，`is_pending=0`，`_size=201577` |
+| 文件落盘 | `adb pull /sdcard/DCIM/MyCamera/2026-12-07_08-25-00.jpg` | ✅ 201,577 字节，图片内容正常 |
+| 缩略图 | 拍照后等待 Glide 加载 | ✅ 左下角显示刚拍照片 |
+| 预览页 | 点击缩略图 | ✅ 进入“照片预览”，大图正常显示，分享/删除/关闭按钮可见 |
+
+### 7. 本轮改动文件
+
+- `app/src/main/java/com/example/mycamera/data/PhotoStorage.kt`
+- `app/src/main/java/com/example/mycamera/data/CameraRepository.kt`
+- `app/src/androidTest/java/com/example/mycamera/PhotoStorageInstrumentedTest.kt`
+- `docs/fix_report.md`
+- `CLAUDE.md`
+- `docs/impl_progress.md`
+
+### 8. 遗留风险
+
+- 车机 `E04_E245-A2` 仍离线，且此前存在摄像头黑帧，无法在原始问题设备上复测；本轮验证环境为 Android 16 模拟器，与车机 Android 11 存在版本差异。
+- MediaStore 失败清理按 `DISPLAY_NAME` 匹配；同一秒内连续拍照时，MediaStore 可能给后一张自动加后缀，极端失败场景下清理可能匹配不到实际失败行。后续可改为在 `onError` 中按插入时间窗口 + `_size=0` 辅助定位，或升级 CameraX 后使用更明确的错误信息。
+- 拍照 8 秒超时路径仍不会主动清理 CameraX 可能已插入的 pending/空行；该问题在 2026-12-03 报告中已记录，尚未处理。
