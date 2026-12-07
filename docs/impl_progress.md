@@ -4,7 +4,7 @@
 > 最后更新：2026-05-30  
 > 状态说明：✅ 已完成  🔄 实现中  ❌ 待实现  🐛 有Bug待修
 
-> **2026-12-07 修订说明**：修复“点击拍照后提示保存失败”。根因是把 MediaStore 单张图片 URI 误传给 CameraX `OutputFileOptions.Builder` 的集合 URI 参数，CameraX 内部 `insert` 失败；已改为传 `MediaStore.Images.Media.EXTERNAL_CONTENT_URI` + `ContentValues`，并从 `outputFileResults.savedUri` 读取真实 URI。已在 Pixel_4 AVD / Android 16 完成拍照 → `DCIM/MyCamera` → 缩略图 → 预览页端到端验证，详见 `docs/fix_report.md` 第九节。同日修复相机顶部闪光灯/切换摄像头图标与状态栏重叠，改为 8dp 基础间距 + WindowInsets 动态避让，详见第十节。车机因离线且摄像头黑帧，尚未复测。
+> **2026-12-07 修订说明**：修复“点击拍照后提示保存失败”。根因是把 MediaStore 单张图片 URI 误传给 CameraX `OutputFileOptions.Builder` 的集合 URI 参数，CameraX 内部 `insert` 失败；已改为传 `MediaStore.Images.Media.EXTERNAL_CONTENT_URI` + `ContentValues`，并从 `outputFileResults.savedUri` 读取真实 URI。已在 Pixel_4 AVD / Android 16 完成拍照 → `DCIM/MyCamera` → 缩略图 → 预览页端到端验证，详见 `docs/fix_report.md` 第九节。同日修复相机顶部闪光灯/切换摄像头图标与状态栏重叠，改为 8dp 基础间距 + WindowInsets 动态避让，详见第十节；并增加进入相机自动读取最新照片/视频缩略图，重装后通过媒体读取权限从 MediaStore 恢复旧照片，详见第十一节。车机因离线且摄像头黑帧，尚未复测。
 
 > **2026-12-03 修订说明**：本轮完成相机稳定性、权限、系统相册落盘、预览页、录像守卫等修复，详见 `docs/fix_report.md`。以下历史条目中与现状冲突的部分，以 `CLAUDE.md` 和 `fix_report.md` 为准，重点包括：
 > - F-01：`READ_MEDIA_IMAGES` 不再作为相机启动条件，仅在 Manifest 声明；

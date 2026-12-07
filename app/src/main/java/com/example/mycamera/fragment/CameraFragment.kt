@@ -40,11 +40,13 @@ import com.example.mycamera.callback.TackPhotoCallback
 import com.example.mycamera.data.CameraRepository
 import com.example.mycamera.data.PhotoStorage
 import com.example.mycamera.databinding.FragmentCameraBinding
+import com.example.mycamera.manager.PhotoFileManager
 import com.example.mycamera.presentation.CameraFragmentDirections
 import com.example.mycamera.utils.LogUtil
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.io.File
 import java.util.Locale
 
 class CameraFragment : Fragment() {
@@ -80,11 +82,20 @@ class CameraFragment : Fragment() {
     // 录制动画（红点闪烁）
     private var dotBlinkAnimator: ObjectAnimator? = null
 
-    // 需要申请的权限：CAMERA 必需；RECORD_AUDIO 可选；API 28 及以下写公共相册需要存储权限
+    // 媒体读取权限：用于进入相机时恢复旧照片；拒绝不影响拍照
+    private val mediaReadPermission: String
+        get() = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            Manifest.permission.READ_MEDIA_IMAGES
+        } else {
+            Manifest.permission.READ_EXTERNAL_STORAGE
+        }
+
+    // 需要申请的权限：CAMERA 必需；录音/媒体读取可选；API 28 及以下写公共相册需要存储权限
     private val requiredPermissions: Array<String>
         get() = buildList {
             add(Manifest.permission.CAMERA)
             add(Manifest.permission.RECORD_AUDIO)
+            add(mediaReadPermission)
             if (Build.VERSION.SDK_INT <= Build.VERSION_CODES.P) {
                 add(Manifest.permission.WRITE_EXTERNAL_STORAGE)
             }
@@ -94,10 +105,14 @@ class CameraFragment : Fragment() {
     private val requestPermissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
     ) { permissions ->
-        // 相机权限是必须的；录音/存储权限拒绝不影响相机启动
+        // 相机权限是必须的；录音/媒体读取拒绝不影响相机启动
         val cameraGranted = permissions[Manifest.permission.CAMERA] == true
         if (cameraGranted) {
-            if (_binding != null) startCamera()
+            if (_binding != null) {
+                startCamera()
+                // 用户可能刚授予媒体读取权限，重新加载一次最近照片/视频缩略图
+                loadLatestMediaPreview()
+            }
         } else {
             val permanentlyDenied =
                 !shouldShowRequestPermissionRationale(Manifest.permission.CAMERA)
@@ -111,6 +126,14 @@ class CameraFragment : Fragment() {
                 ).show()
             }
         }
+    }
+
+    // 相机权限已授予、但媒体读取权限缺失时单独补申请（常见于覆盖安装/升级）
+    private val mediaPermissionLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { _ ->
+        // 无论完整授权还是 Android 14 的“选择部分照片”，都重新查询一次
+        loadLatestMediaPreview()
     }
 
     // 手势识别器：双指缩放
@@ -139,6 +162,10 @@ class CameraFragment : Fragment() {
             binding.previewView.post {
                 if (_binding != null) startCamera()
             }
+            // 覆盖安装/升级时相机权限可能已存在，但媒体读取权限是新增的
+            if (!hasMediaReadPermission()) {
+                mediaPermissionLauncher.launch(mediaReadPermission)
+            }
         } else {
             requestPermissions()
         }
@@ -146,7 +173,7 @@ class CameraFragment : Fragment() {
         setupGestureDetectors()
         setupClickListeners()
         setupTouchListener()
-        loadLastImage()
+        loadLatestMediaPreview()
     }
 
     /**
@@ -179,6 +206,13 @@ class CameraFragment : Fragment() {
         return ContextCompat.checkSelfPermission(
             requireContext(),
             Manifest.permission.CAMERA
+        ) == PackageManager.PERMISSION_GRANTED
+    }
+
+    private fun hasMediaReadPermission(): Boolean {
+        return ContextCompat.checkSelfPermission(
+            requireContext(),
+            mediaReadPermission
         ) == PackageManager.PERMISSION_GRANTED
     }
 
@@ -428,14 +462,53 @@ class CameraFragment : Fragment() {
         }
     }
 
-    // 读取最近一张照片并显示为缩略图
-    private fun loadLastImage() {
-        val latest = PhotoStorage.latest(requireContext())
-        if (latest != null) {
-            updateLastPhotoPreview(latest)
-            LogUtil.d(TAG, "最近照片: $latest")
-        } else {
-            LogUtil.d(TAG, "未找到照片文件")
+    private data class LatestMedia(
+        val reference: String,
+        val timestamp: Long,
+        val isVideo: Boolean
+    )
+
+    // 进入相机页时自动读取最近一张照片/视频；重装后也能从 MediaStore 找回旧照片
+    private fun loadLatestMediaPreview() {
+        val appContext = requireContext().applicationContext
+        viewLifecycleOwner.lifecycleScope.launch {
+            val latest = withContext(Dispatchers.IO) {
+                val photo = PhotoStorage.latestItem(appContext)
+                val video = latestVideo(appContext)
+                when {
+                    photo == null -> video
+                    video == null -> LatestMedia(photo.reference, photo.timestamp, false)
+                    video.timestamp > photo.timestamp -> video
+                    else -> LatestMedia(photo.reference, photo.timestamp, false)
+                }
+            }
+
+            if (_binding == null) return@launch
+            if (latest == null) {
+                _binding?.ivLastPhoto?.setImageDrawable(null)
+                LogUtil.d(TAG, "未找到照片或视频")
+                return@launch
+            }
+
+            if (latest.isVideo) {
+                updateLastVideoPreview(latest.reference)
+            } else {
+                updateLastPhotoPreview(latest.reference)
+            }
+            LogUtil.d(TAG, "最近媒体: ${latest.reference}")
+        }
+    }
+
+    private fun latestVideo(context: android.content.Context): LatestMedia? {
+        val dir = PhotoFileManager.VIDEOS_PATH?.let(::File)
+            ?: context.getExternalFilesDir(PhotoFileManager.VIDEOS_DIR_PATH)
+        if (dir?.isDirectory != true) return null
+
+        return dir.listFiles { file ->
+            file.isFile && file.length() > 0 &&
+                file.extension.lowercase() in setOf("mp4", "3gp", "mkv")
+        }?.maxByOrNull { it.lastModified() }?.let {
+            LatestMedia(it.absolutePath, it.lastModified(), true)
         }
     }
 
@@ -578,16 +651,19 @@ class CameraFragment : Fragment() {
         lastPhotoReference = null
         val b = _binding ?: return
         b.ivLastPhoto.isClickable = true
+        Glide.with(this).clear(b.ivLastPhoto)
 
         viewLifecycleOwner.lifecycleScope.launch {
             val thumbnail = withContext(Dispatchers.IO) {
                 createVideoThumbnail(filePath, 200, 200)
             }
             _binding?.let { current ->
-                thumbnail?.let {
-                    current.ivLastPhoto.setImageBitmap(it)
+                if (thumbnail != null) {
+                    current.ivLastPhoto.setImageBitmap(thumbnail)
                     current.ivLastPhoto.alpha = 0f
                     current.ivLastPhoto.animate().alpha(1f).setDuration(300).start()
+                } else {
+                    current.ivLastPhoto.setImageDrawable(null)
                 }
             }
         }

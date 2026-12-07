@@ -41,6 +41,9 @@ object PhotoStorage {
             get() = file?.absolutePath ?: "MediaStore DCIM/$ALBUM_NAME/$displayName"
     }
 
+    /** 最近一张照片：引用 + 时间戳（毫秒） */
+    data class LatestPhoto(val reference: String, val timestamp: Long)
+
     fun createTarget(context: Context): Target {
         val fileName = PhotoNaming.photoFileName()
 
@@ -127,8 +130,13 @@ object PhotoStorage {
     /**
      * 返回最近一张照片的引用（content:// 或绝对路径）；没有则返回 null。
      */
-    fun latest(context: Context): String? {
-        var best: Pair<String, Long>? = null
+    fun latest(context: Context): String? = latestItem(context)?.reference
+
+    /**
+     * 返回最近一张照片及时间戳，供相机页在照片/视频之间比较新旧。
+     */
+    fun latestItem(context: Context): LatestPhoto? {
+        var best: LatestPhoto? = null
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             best = runCatching { queryLatestFromMediaStore(context) }.getOrNull() ?: best
@@ -137,10 +145,10 @@ object PhotoStorage {
         }
 
         val privateLatest = runCatching { latestInDir(privateAlbumDir(context)) }.getOrNull()
-        if (privateLatest != null && (best == null || privateLatest.second > best.second)) {
+        if (privateLatest != null && (best == null || privateLatest.timestamp > best.timestamp)) {
             best = privateLatest
         }
-        return best?.first
+        return best
     }
 
     fun exists(context: Context, reference: String): Boolean = runCatching {
@@ -177,7 +185,7 @@ object PhotoStorage {
     }
 
     @androidx.annotation.RequiresApi(Build.VERSION_CODES.Q)
-    private fun queryLatestFromMediaStore(context: Context): Pair<String, Long>? {
+    private fun queryLatestFromMediaStore(context: Context): LatestPhoto? {
         val projection = arrayOf(
             MediaStore.Images.Media._ID,
             MediaStore.Images.Media.DATE_ADDED
@@ -199,18 +207,23 @@ object PhotoStorage {
             val dateAdded = cursor.getLong(
                 cursor.getColumnIndexOrThrow(MediaStore.Images.Media.DATE_ADDED)
             ) * 1000L
-            ContentUris.withAppendedId(
-                MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
-                id
-            ).toString() to dateAdded
+            LatestPhoto(
+                reference = ContentUris.withAppendedId(
+                    MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
+                    id
+                ).toString(),
+                timestamp = dateAdded
+            )
         }
     }
 
-    private fun latestInDir(dir: File): Pair<String, Long>? {
+    private fun latestInDir(dir: File): LatestPhoto? {
         if (!dir.isDirectory) return null
         return dir.listFiles { file ->
             file.isFile && file.extension.lowercase() in setOf("jpg", "jpeg", "png")
-        }?.maxByOrNull { it.lastModified() }?.let { it.absolutePath to it.lastModified() }
+        }?.maxByOrNull { it.lastModified() }?.let {
+            LatestPhoto(reference = it.absolutePath, timestamp = it.lastModified())
+        }
     }
 
     private fun canWritePublicStorage(context: Context): Boolean {

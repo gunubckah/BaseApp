@@ -570,3 +570,56 @@ contentResolver.query(
 - `app/src/main/res/layout/fragment_camera.xml`
 - `app/src/main/java/com/example/mycamera/fragment/CameraFragment.kt`
 - `docs/fix_report.md`
+
+---
+
+## 十一、2026-12-07 追加：进入相机自动恢复最新照片/视频缩略图
+
+### 1. 现象
+
+安装新版本 App 后进入相机页，左下角缩略图位置是空的；之前的照片和视频没有自动显示，需要重新拍一张才会出现。
+
+### 2. 原因
+
+- `CameraFragment.loadLastImage()` 只在 `onViewCreated()` 调用一次，而且只查照片，不查视频。
+- Manifest 虽然声明了 `READ_MEDIA_IMAGES`，但运行时权限列表没有申请它；Android 13+ 重装后，旧照片不再属于当前 App，MediaStore 查询会被过滤为空。
+- API 29–32 同样需要 `READ_EXTERNAL_STORAGE` 才能读取重装前的公共照片；原逻辑也没有申请。
+- 视频只存在应用私有 `Android/data/com.example.mycamera/files/Videos/`，进入相机页时没有读取；如果卸载重装，该目录会随应用数据一起删除，旧视频本身无法恢复。
+
+### 3. 修改
+
+- `CameraFragment.requiredPermissions` 增加可选媒体读取权限：
+  - Android 13+：`READ_MEDIA_IMAGES`
+  - Android 12 及以下：`READ_EXTERNAL_STORAGE`
+  - 这些权限被拒绝不会阻塞相机启动，只是无法显示旧照片。
+- 增加 `mediaPermissionLauncher`：如果相机权限已经存在、但媒体读取权限缺失（覆盖安装/升级的常见情况），单独补申请媒体权限，避免因为“相机已授权”而永远不再触发权限申请。
+- 权限回调中，相机权限授予后再次调用 `loadLatestMediaPreview()`，避免首次启动时权限还没授予、查询结果为空。
+- `loadLatestMediaPreview()` 改为在 `Dispatchers.IO` 中查询：
+  - `PhotoStorage.latestItem(context)`：返回最新照片的 `content://` 或文件路径 + 时间戳；
+  - `latestVideo(context)`：扫描 `PhotoFileManager.VIDEOS_DIR_PATH`，取最近一个非空 `mp4/3gp/mkv`；
+  - 两者按时间戳比较，显示更新的一条。
+- `PhotoStorage.latestItem()` 新增；原 `latest()` 保留并委托给它，现有测试不受影响。
+- 视频缩略图仍用 `MediaMetadataRetriever` 抽首帧，照片仍用 Glide。
+
+### 4. 验证
+
+- `:app:assembleDebug`、`:app:testDebugUnitTest`、`:app:compileDebugAndroidTestKotlin`：BUILD SUCCESSFUL。
+- Pixel_4 AVD / Android 16：
+  - 先拍照生成 `content://media/external/images/media/36`；
+  - 卸载旧 App、安装新 APK，仅授予相机/录音/媒体读取权限；
+  - 启动相机页，日志输出 `最近媒体: content://media/external/images/media/36`，左下角自动显示旧照片缩略图；
+  - 撤销媒体读取权限后重启，系统弹出 “Allow 基础相机 to access photos and videos on this device?”；点击 “Allow all” 后日志输出同一 URI，缩略图自动补上；
+  - 向应用私有 `Videos` 放入一个有效 MP4 后重启，日志输出视频路径，左下角显示视频首帧缩略图，证明照片/视频按时间取最新的逻辑生效。
+
+### 5. 平台限制
+
+- 用户拒绝媒体读取权限时，重装前的公共照片无法读取，这是 Android 分区存储的限制；此时仍可正常拍照，拍完的新照片会立即显示。
+- 视频目前保存在应用私有目录，卸载重装会删除；如果要做到“重装后视频仍在”，需要后续把视频也写入 `MediaStore.Video`。
+
+### 6. 改动文件
+
+- `app/src/main/java/com/example/mycamera/data/PhotoStorage.kt`
+- `app/src/main/java/com/example/mycamera/fragment/CameraFragment.kt`
+- `docs/fix_report.md`
+- `CLAUDE.md`
+- `docs/impl_progress.md`

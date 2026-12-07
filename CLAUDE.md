@@ -115,8 +115,8 @@ BaseApp/
 
 1. 创建 `CameraRepository`。
 2. 有 `CAMERA` 权限时，`binding.previewView.post { startCamera() }`，等 `PreviewView` attach 后再绑定，避免 `display == null`。
-3. 无权限时申请 `CAMERA + RECORD_AUDIO`，API ≤28 追加 `WRITE_EXTERNAL_STORAGE`。
-4. 初始化手势、点击监听、加载最近照片缩略图。
+3. 无权限时申请 `CAMERA + RECORD_AUDIO`；Android 13+ 追加 `READ_MEDIA_IMAGES`，Android 12 及以下追加 `READ_EXTERNAL_STORAGE`；API ≤28 再追加 `WRITE_EXTERNAL_STORAGE`。
+4. 初始化手势、点击监听、加载最近照片/视频缩略图。
 
 `CameraRepository.startCamera()`：
 
@@ -138,6 +138,8 @@ BaseApp/
 7. 成功回调中才播放快门动画、Toast、Glide 更新缩略图。
 8. `onError` → `PhotoStorage.discard()` → `onFailed()`。
 9. 超时 → 恢复按钮，提示“拍照超时，请重试”。
+
+进入页面或媒体权限刚授予时，`loadLatestMediaPreview()` 会在 IO 线程查询最新照片（`PhotoStorage.latestItem`）和最新私有视频，按时间戳取更新的一条显示；不要求用户先拍一张。若相机权限已存在但媒体权限缺失（覆盖安装/升级），`mediaPermissionLauncher` 会单独补申请。
 
 `reference` 可能是 `content://media/...` 或文件绝对路径。
 
@@ -182,6 +184,7 @@ BaseApp/
 |------|----------|------|
 | 实时预览 | `CameraRepository.startCamera` | CameraX `PreviewView`，绑定 lifecycle；首次 attach 后启动 |
 | 拍照 | `CameraFragment.capturePhoto` + `PhotoStorage` | 系统相册 `DCIM/MyCamera`（API 29+），规范命名，成功后才提示 |
+| 最近媒体缩略图 | `CameraFragment.loadLatestMediaPreview` | 进入相机自动取最新照片/视频；重装后经 MediaStore + 媒体读取权限恢复旧照片 |
 | 拍照超时保护 | `CameraFragment.startCaptureTimeout` | 8 秒无回调恢复按钮 |
 | 闪光灯三态 | `CameraRepository.toggleFlashMode` | OFF→ON→AUTO |
 | 前后摄切换 | `CameraRepository.switchCamera` | 失败回滚 selector |
@@ -256,7 +259,7 @@ BaseApp/
 6. **Compose 依赖未使用**：模板残留，增加构建体积。
 7. **根 `build.gradle` 声明未使用 Kotlin/Safe Args 插件**：不影响构建。
 8. **硬编码颜色/日志**：部分颜色值、`Log.e` 未统一到资源/LogUtil。
-9. **`READ_MEDIA_IMAGES` 未使用**：相册落地前可移除，减少权限审核风险。
+9. **媒体读取权限**：`READ_MEDIA_IMAGES` / `READ_EXTERNAL_STORAGE` 现在用于进入相机时恢复旧照片；用户拒绝后不影响拍照，但重装前的公共照片不会显示。
 10. **旧文档**：`docs/progress.md` 已过期；`docs/impl_progress.md` 的 16/16 完成度包含历史偏差，需以本手册和 `fix_report.md` 为准。
 
 ---
@@ -331,6 +334,7 @@ BaseApp/
 - Lint：`:app:lintDebug` 修复 4 个 error 后 **BUILD SUCCESSFUL**，剩余 warning 主要是依赖版本、未使用权限等。
 - 设备测试：2026-12-07 在 Pixel_4 AVD（Android 16 / API 36）运行 `:app:connectedDebugAndroidTest`，Starting 2 tests / Finished 2 tests，全部通过。
 - 模拟器端到端：安装启动、默认后摄预览、点击快门、Toast“照片已保存”、MediaStore 行 `DCIM/MyCamera/2026-12-07_08-25-00.jpg`（`is_pending=0`，201,577 字节）、缩略图、点击进入预览页均正常。
+- 重装恢复缩略图：卸载旧 App 后安装新 APK，授予相机/录音/媒体读取权限，进入相机页自动显示旧照片 `content://media/external/images/media/36`；放入有效 MP4 到私有 `Videos` 后重启，可显示视频首帧缩略图。
 - 车机冒烟（历史）：安装启动、权限弹窗、Material 首页、九宫格切换、CameraX 绑定、拍照超时提示均已验证；摄像头黑帧导致拍照端到端未完成。
 - 未完成：车机拍照/预览/录像复测（设备离线）；视频播放页仍未实现。
 - 车机设备：`E04_E245-A2`，Android 11 / API 30，2560×1600，应用运行在 user 10。
