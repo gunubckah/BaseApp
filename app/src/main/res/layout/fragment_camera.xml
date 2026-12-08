@@ -1,0 +1,205 @@
+<?xml version="1.0" encoding="utf-8"?>
+<androidx.constraintlayout.widget.ConstraintLayout
+    xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@android:color/black">
+
+    <!-- ========== 预览容器：用 FrameLayout 叠加预览/网格/对焦框 ========== -->
+    <FrameLayout
+        android:id="@+id/preview_container"
+        android:layout_width="0dp"
+        android:layout_height="0dp"
+        app:layout_constraintBottom_toTopOf="@+id/mode_selector"
+        app:layout_constraintEnd_toEndOf="parent"
+        app:layout_constraintStart_toStartOf="parent"
+        app:layout_constraintTop_toTopOf="parent">
+
+        <!-- 相机实时预览 -->
+        <androidx.camera.view.PreviewView
+            android:id="@+id/preview_view"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent" />
+
+        <!-- 九宫格网格线（初始隐藏） -->
+        <com.example.mycamera.ui.GridOverlayView
+            android:id="@+id/grid_overlay"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:visibility="gone" />
+
+        <!-- 对焦指示框（绝对定位，由代码通过 x/y 控制位置） -->
+        <ImageView
+            android:id="@+id/focus_indicator"
+            android:layout_width="60dp"
+            android:layout_height="60dp"
+            android:src="@drawable/ic_focus"
+            android:visibility="gone"
+            android:layout_gravity="top|start" />
+
+    </FrameLayout>
+
+    <!-- ========== 顶部控制栏 ========== -->
+    <LinearLayout
+        android:id="@+id/top_controls"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="@dimen/spacing_small"
+        android:orientation="horizontal"
+        android:paddingHorizontal="@dimen/spacing_medium"
+        app:layout_constraintTop_toTopOf="parent">
+
+        <ImageButton
+            android:id="@+id/btn_flash"
+            android:layout_width="48dp"
+            android:layout_height="48dp"
+            android:background="@drawable/bg_control_button"
+            android:contentDescription="@string/flash"
+            android:src="@drawable/ic_flash_off" />
+
+        <Space
+            android:layout_width="0dp"
+            android:layout_height="0dp"
+            android:layout_weight="1" />
+
+        <ImageButton
+            android:id="@+id/btn_switch_camera"
+            android:layout_width="48dp"
+            android:layout_height="48dp"
+            android:background="@drawable/bg_control_button"
+            android:contentDescription="@string/switch_camera"
+            android:src="@drawable/ic_switch_camera" />
+
+    </LinearLayout>
+
+    <!-- ========== 录制计时指示（仅录制时可见） ========== -->
+    <LinearLayout
+        android:id="@+id/recording_indicator"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="72dp"
+        android:background="#80000000"
+        android:gravity="center_vertical"
+        android:orientation="horizontal"
+        android:paddingHorizontal="12dp"
+        android:paddingVertical="6dp"
+        android:visibility="gone"
+        app:layout_constraintEnd_toEndOf="parent"
+        app:layout_constraintStart_toStartOf="parent"
+        app:layout_constraintTop_toTopOf="parent">
+
+        <View
+            android:id="@+id/recording_dot"
+            android:layout_width="10dp"
+            android:layout_height="10dp"
+            android:layout_marginEnd="6dp"
+            android:background="@drawable/bg_recording_dot" />
+
+        <TextView
+            android:id="@+id/tv_record_timer"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:fontFamily="monospace"
+            android:text="00:00"
+            android:textColor="@android:color/white"
+            android:textSize="16sp" />
+
+    </LinearLayout>
+
+    <!-- ========== 模式选择器（拍照 / 视频） ========== -->
+    <LinearLayout
+        android:id="@+id/mode_selector"
+        android:layout_width="wrap_content"
+        android:layout_height="36dp"
+        android:layout_marginBottom="@dimen/spacing_small"
+        android:gravity="center"
+        android:orientation="horizontal"
+        app:layout_constraintBottom_toTopOf="@+id/controls_layout"
+        app:layout_constraintEnd_toEndOf="parent"
+        app:layout_constraintStart_toStartOf="parent">
+
+        <TextView
+            android:id="@+id/tv_mode_photo"
+            android:layout_width="80dp"
+            android:layout_height="match_parent"
+            android:gravity="center"
+            android:text="@string/mode_photo"
+            android:textColor="@android:color/white"
+            android:textSize="14sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:id="@+id/tv_mode_video"
+            android:layout_width="80dp"
+            android:layout_height="match_parent"
+            android:gravity="center"
+            android:text="@string/mode_video"
+            android:textColor="#80FFFFFF"
+            android:textSize="14sp" />
+
+    </LinearLayout>
+
+    <!-- ========== 底部控制栏 ========== -->
+    <LinearLayout
+        android:id="@+id/controls_layout"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginBottom="@dimen/spacing_large"
+        android:gravity="center"
+        android:orientation="horizontal"
+        app:layout_constraintBottom_toBottomOf="parent"
+        app:layout_constraintEnd_toEndOf="parent"
+        app:layout_constraintStart_toStartOf="parent">
+
+        <!-- 最近照片缩略图（ShapeableImageView 圆角裁剪） -->
+        <com.google.android.material.imageview.ShapeableImageView
+            android:id="@+id/iv_last_photo"
+            android:layout_width="56dp"
+            android:layout_height="56dp"
+            android:layout_marginStart="@dimen/spacing_medium"
+            android:background="#333333"
+            android:scaleType="centerCrop"
+            app:shapeAppearanceOverlay="@style/ThumbnailShapeAppearance"
+            app:strokeColor="#666666"
+            app:strokeWidth="1dp" />
+
+        <!-- 拍照/录制按钮 -->
+        <FrameLayout
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginHorizontal="@dimen/spacing_large">
+
+            <ImageButton
+                android:id="@+id/btn_capture"
+                android:layout_width="80dp"
+                android:layout_height="80dp"
+                android:layout_gravity="center"
+                android:background="@drawable/bg_capture_button"
+                android:contentDescription="@string/take_photo"
+                android:src="@drawable/ic_camera" />
+
+            <!-- 拍照外圈动画 -->
+            <View
+                android:id="@+id/capture_ring"
+                android:layout_width="88dp"
+                android:layout_height="88dp"
+                android:layout_gravity="center"
+                android:background="@drawable/bg_capture_ring"
+                android:visibility="invisible" />
+
+        </FrameLayout>
+
+        <!-- 网格线切换按钮 -->
+        <ImageButton
+            android:id="@+id/btn_mode"
+            android:layout_width="56dp"
+            android:layout_height="56dp"
+            android:layout_marginEnd="@dimen/spacing_medium"
+            android:background="@drawable/bg_control_button"
+            android:contentDescription="@string/mode"
+            android:src="@drawable/ic_grid" />
+
+    </LinearLayout>
+
+</androidx.constraintlayout.widget.ConstraintLayout>

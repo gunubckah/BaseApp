@@ -1,0 +1,48 @@
+<resources>
+    <string name="app_name">基础相机</string>
+    <string name="take_photo">拍照</string>
+    <string name="switch_camera">切换摄像头</string>
+    <string name="flash">闪光灯</string>
+    <string name="mode">模式</string>
+    <string name="camera_permission_required">需要相机权限才能使用应用</string>
+    <string name="photo_saved">照片已保存</string>
+    <string name="photo_save_failed">照片保存失败</string>
+    <string name="photo_capture_timeout">拍照超时，请重试</string>
+    <string name="camera_error">相机启动失败</string>
+    <string name="camera_start_failed">相机启动失败：%1$s</string>
+    <string name="camera_switch_failed">摄像头切换失败：%1$s</string>
+
+    <string name="photo_preview">照片预览</string>
+    <string name="share">分享</string>
+    <string name="delete">删除</string>
+    <string name="close">关闭</string>
+    <string name="share_failed">分享失败</string>
+
+    <!-- 权限 -->
+    <string name="permission_denied_title">权限被拒绝</string>
+    <string name="permission_denied_message">相机权限已被永久拒绝，请前往设置手动开启相机权限。</string>
+    <string name="go_to_settings">前往设置</string>
+    <string name="cancel">取消</string>
+
+    <!-- 模式选择 -->
+    <string name="mode_photo">拍照</string>
+    <string name="mode_video">视频</string>
+
+    <!-- 视频录制 -->
+    <string name="video_saved">视频已保存</string>
+    <string name="video_save_failed">视频保存失败</string>
+    <string name="recording">录制中</string>
+    <string name="recording_busy">录制中，暂不能切换</string>
+    <string name="video_preview_unavailable">视频预览功能开发中</string>
+    <string name="no_audio_permission">未授予录音权限，将录制没有声音的视频</string>
+
+    <!-- 预览/删除 -->
+    <string name="invalid_photo">照片路径无效</string>
+    <string name="photo_not_found">照片文件不存在</string>
+    <string name="delete_photo_title">删除照片</string>
+    <string name="delete_photo_message">确定要删除这张照片吗？</string>
+    <string name="confirm_delete">确认删除</string>
+    <string name="photo_deleted">照片已删除</string>
+    <string name="delete_failed">删除失败</string>
+    <string name="image_load_failed">图片加载失败</string>
+</resources>

@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- API 27+ 才支持浅色导航栏图标；深色导航栏配浅色图标 -->
+    <style name="Theme.MyCamera" parent="Base.Theme.MyCamera">
+        <item name="android:windowLightNavigationBar">false</item>
+    </style>
+</resources>
